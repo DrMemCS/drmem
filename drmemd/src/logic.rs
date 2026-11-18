@@ -10,7 +10,7 @@ use tracing::{debug, error, info, info_span, warn, Instrument};
 
 use super::config;
 
-mod compile;
+pub mod compile;
 pub mod solar;
 pub mod tod;
 

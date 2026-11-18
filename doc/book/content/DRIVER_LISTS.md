@@ -18,6 +18,7 @@ useful to have.
 | Name   | Description                                         |
 |--------|-----------------------------------------------------|
 | cycle  | Generates a periodic true/false value               |
+| expression | Computes a value from other device(s)           |
 | map    | Translates ranges of integers into values           |
 | latch  | Switches to an alternate state when an event occurs |
 | memory | Can be set to any supported value                   |

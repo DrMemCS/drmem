@@ -1,4 +1,6 @@
+use crate::logic::{solar, tod};
 use drmem_api::{
+    client,
     device::Path,
     driver::{self, Registrator, Reporter, ResettableState, API},
     Result,
@@ -6,11 +8,12 @@ use drmem_api::{
 use futures::future::Future;
 use std::collections::HashMap;
 use std::{convert::Infallible, pin::Pin, sync::Arc};
-use tokio::sync::Barrier;
+use tokio::sync::{broadcast, Barrier};
 use tracing::{error, field, info, info_span, warn, Instrument};
 
 mod counter;
 mod cycle;
+mod expression;
 mod integrate;
 mod latch;
 mod map;
@@ -20,9 +23,18 @@ mod timer;
 pub type Fut<T> = Pin<Box<dyn Future<Output = T> + Send>>;
 pub type MgrTask = Fut<Result<Infallible>>;
 
+/// Handles to services that most drivers don't need. A driver that
+/// doesn't use a service simply drops its handle.
+pub struct Services {
+    pub client: client::RequestChan,
+    pub tod: broadcast::Receiver<tod::Info>,
+    pub solar: broadcast::Receiver<solar::Info>,
+}
+
 pub type Launcher<R> = fn(
     driver::DriverConfig,
     driver::RequestChan<R>,
+    Services,
     Option<usize>,
     Arc<Barrier>,
 ) -> MgrTask;
@@ -99,6 +111,7 @@ where
 fn manage_instance<T, R>(
     cfg: driver::DriverConfig,
     mut req_chan: driver::RequestChan<R>,
+    _services: Services,
     max_history: Option<usize>,
     barrier: Arc<Barrier>,
 ) -> MgrTask
@@ -172,6 +185,19 @@ impl<R: Reporter> DriverDb<R> {
                     Instance::SUMMARY,
                     Instance::DESCRIPTION,
                     manage_instance::<Instance, R>,
+                ),
+            );
+        }
+
+        {
+            use expression::Instance;
+
+            table.insert(
+                Instance::NAME.into(),
+                (
+                    Instance::SUMMARY,
+                    Instance::DESCRIPTION,
+                    expression::launch::<R>,
                 ),
             );
         }

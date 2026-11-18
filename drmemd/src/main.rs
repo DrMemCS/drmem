@@ -92,6 +92,20 @@ async fn run() -> Result<()> {
         // Iterate through the list of drivers specified in the
         // configuration file.
 
+        // Start the time-of-day and solar tasks. This needs to be
+        // done *before* any drivers or logic blocks are started
+        // because expressions *may* use them. The tasks don't
+        // generate data until the barrier is released after the
+        // logic blocks have started.
+
+        let barrier = Arc::new(Barrier::new(3 + cfg.logic.len()));
+        let (tx_tod, _) = logic::tod::create_task(barrier.clone());
+        let (tx_solar, _) = logic::solar::create_task(
+            cfg.latitude,
+            cfg.longitude,
+            barrier.clone(),
+        );
+
         info!("starting drivers");
 
         for driver in cfg.driver {
@@ -119,6 +133,11 @@ async fn run() -> Result<()> {
                 let instance = (driver_info.2)(
                     driver.cfg.unwrap_or_default().clone().into(),
                     chan,
+                    driver::Services {
+                        client: tx_clnt_req.clone(),
+                        tod: tx_tod.subscribe(),
+                        solar: tx_solar.subscribe(),
+                    },
                     driver.max_history,
                     barrier.clone(),
                 );
@@ -140,50 +159,33 @@ async fn run() -> Result<()> {
             }
         }
 
-        // Create a nested scope so that the tod and solar handles are
-        // freed up.
+        info!("starting logic blocks");
 
-        {
-            let barrier = Arc::new(Barrier::new(3 + cfg.logic.len()));
+        // Iterate through the [[logic]] sections of the config.
 
-            // Start the time-of-day task. This needs to be done
-            // *before* any logic blocks are started because logic
-            // blocks *may* have an expression that uses the
-            // time-of-day.
-
-            let (tx_tod, _) = logic::tod::create_task(barrier.clone());
-
-            // Start the solar task. This, too, needs to be done
-            // before any logic blocks are started.
-
-            let (tx_solar, _) = logic::solar::create_task(
-                cfg.latitude,
-                cfg.longitude,
+        for logic in cfg.logic.iter() {
+            let node_task = logic::Node::start(
+                tx_clnt_req.clone(),
+                tx_tod.subscribe(),
+                tx_solar.subscribe(),
+                logic.clone(),
                 barrier.clone(),
-            );
+            )
+            .await;
 
-            info!("starting logic blocks");
-
-            // Iterate through the [[logic]] sections of the config.
-
-            for logic in cfg.logic.iter() {
-                let node_task = logic::Node::start(
-                    tx_clnt_req.clone(),
-                    tx_tod.subscribe(),
-                    tx_solar.subscribe(),
-                    logic.clone(),
-                    barrier.clone(),
-                )
-                .await;
-
-                tasks.push(wrap_task(node_task));
-            }
-
-            // Now that all the logic blocks have initialized, we
-            // start the tasks blocked by the Barrier.
-
-            let _ = barrier.wait().await;
+            tasks.push(wrap_task(node_task));
         }
+
+        // Now that all the logic blocks have initialized, we start
+        // the tasks blocked by the Barrier.
+
+        let _ = barrier.wait().await;
+
+        // Free up the tod and solar handles so those tasks exit if no
+        // driver or logic block uses them.
+
+        drop(tx_tod);
+        drop(tx_solar);
 
         // If the "graphql" feature is specified, start up the web
         // server which accepts GraphQL queries. We do this last so
