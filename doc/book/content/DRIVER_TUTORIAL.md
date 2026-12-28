@@ -14,14 +14,13 @@ of code that bridges the gap between DrMem and the outside world. A
 driver does two jobs:
 
 - It **reports** readings from the hardware (or from software, like a
-  timer) by publishing values to *devices*.
-- It **accepts settings** sent to its settable devices and applies them
-  to the hardware.
+  timer).
+- If the device is controllable, it **accepts settings** from a settings channel to control the hardare.
 
 Everything else -- storing history, serving clients over GraphQL,
 running logic blocks -- is done by the core of DrMem, which only sees
-devices. This means the core can treat a TP-Link switch, a Hue bulb,
-and an in-memory variable identically.
+the high-level, logical _devices_. This means the core can treat a TP-Link
+switch, a Hue bulb, and an in-memory variable identically.
 
 A single driver can be used many times. Each `[[driver]]` entry in
 `drmem.toml` starts an *instance* of the driver with its own
@@ -38,6 +37,26 @@ cfg = { millis = 5000, enabled = true, disabled = false }
 
 creates the devices `basement:sump-alarm:enable` and
 `basement:sump-alarm:output`.
+
+Where do those names come from? The `timer` driver always creates the
+same two devices, named `enable` and `output`. These are the driver's
+*base names*; they're hard-coded in the driver and are the same for
+every instance. DrMem builds each device's full name by prepending the
+instance's `prefix` and a colon:
+
+| Instance `prefix`      | Base name | Full device name              |
+|------------------------|-----------|-------------------------------|
+| `basement:sump-alarm`  | `enable`  | `basement:sump-alarm:enable`  |
+| `basement:sump-alarm`  | `output`  | `basement:sump-alarm:output`  |
+| `garage`               | `enable`  | `garage:enable`               |
+| `garage`               | `output`  | `garage:output`               |
+
+The prefix is a path, so it can have several segments separated by
+colons. It's how you organize devices (by room, by function, etc.) and
+how you keep two instances of the same driver from colliding: each
+instance needs a unique `prefix`. Clients and logic blocks use the full
+names. The driver never builds them; it registers devices using only
+their base names and DrMem adds the prefix for it.
 
 Drivers are Rust libraries that are linked into `drmemd`. The core
 drivers live in `drmemd/src/driver/`; optional drivers are separate
@@ -77,10 +96,60 @@ into a string. A driver can also use `device::Value` itself as the
 device type when the type is chosen by configuration (this is how the
 `timer` and `memory` drivers work.)
 
-When a device is registered, you pick its Rust type. For settable
-devices, DrMem checks every incoming setting against that type and
-automatically replies with `Error::TypeError` to a setting of the wrong
-type -- your driver only ever sees correctly-typed values.
+When a device is registered, you pick its Rust type. The handle types
+described next use that type to check readings and settings.
+
+### Device Handles
+
+Registering a device (see [Registering Devices](#2-registering-devices-once))
+returns a *handle* that the driver uses to communicate with the outside world.
+There are three kinds, all in `drmem_api::driver`, and each has two generic
+parameters, `<T, R>`:
+
+- `T` is the Rust type of the device's value -- one of the types from
+  the table above.
+- `R` is the `Reporter`, the channel the handle uses to send readings to
+  the core. The core provides it; a driver never implements `Reporter`
+  and just carries `R` along as a generic parameter of its device set
+  (`Set<R: Reporter>` in the examples below.)
+
+| Handle                    | `T` must implement | Methods |
+|---------------------------|--------------------|---------|
+| `ReadOnlyDevice<T, R>`    | `ReadCompat`       | `report_update()` |
+| `ReadWriteDevice<T, R>`   | `ReadWriteCompat`  | `report_update()`, `next_setting()`, `get_last()` |
+| `OverridableDevice<T, R>` | `ReadWriteCompat`  | `report_update()`, `next_setting()`, `get_last()` |
+
+The two traits describe how `T` maps to and from `device::Value`:
+
+- `ReadCompat` means `T` converts *into* a `Value`. That's all a
+  read-only device needs, since only the driver changes it. It's why
+  `&str` is allowed there.
+- `ReadWriteCompat` also requires that `T` converts *from* a `Value`
+  (`TryFrom<Value>`), because settings arrive as `Value`s and have to be
+  turned back into a `T`. `&str` can't do that, so settable devices use
+  `String` or `Arc<str>`.
+
+All the Rust types in the table above implement these traits, as does
+`Value` itself. The handles use them to check types in both directions:
+
+- **Readings** (driver to core): `report_update()` takes a `T`, so the
+  compiler rejects a value of the wrong type. A `ReadOnlyDevice<f64, R>`
+  can't be given a `bool`.
+- **Settings** (client to driver): clients send an untyped `Value`. The
+  handle tries to convert it to `T`. If that fails (a `Flt` sent to a
+  `ReadWriteDevice<bool, R>`, or an `Int` that doesn't fit in a
+  `ReadWriteDevice<i16, R>`), the handle itself replies to the client
+  with `Error::TypeError` and the setting is never delivered. Your
+  driver only ever sees correctly-typed values: `next_setting()` yields
+  a `T` along with a `SettingResponder<T>`, and replying with
+  `ok(value)` is type-checked too.
+- **`T = Value`** turns the checks off: any setting is accepted and your
+  driver has to inspect the variant itself. Use it only when the type is
+  chosen by configuration, as the `timer` driver does for `output`.
+
+The methods are used in [Registering Devices](#2-registering-devices-once)
+(`get_last()`) and [Running](#4-running) (`report_update()` and
+`next_setting()`).
 
 ### Other Constraints
 
@@ -90,9 +159,10 @@ type -- your driver only ever sees correctly-typed values.
   already in use fails and the driver won't start.
 - The set of devices is fixed when the instance is registered. A driver
   can't create or remove devices while it's running.
-- Drivers receive configuration only from the `cfg` table in
-  `drmem.toml`. They can't see other drivers' devices; if you need to
-  combine devices, that's the job of a logic block.
+- Most drivers receive configuration only from the `cfg` table in
+  `drmem.toml`. They typically can't see other drivers' devices. The one
+  exception is the `expression` driver, which calculates an expression made
+  up from one or more devices' values.
 
 ## Planning a Driver
 
@@ -273,15 +343,25 @@ impl<R: Reporter> ResettableState for Set<R> {}
 
 `RequestChan` offers three ways to register a device:
 
-| Method                    | Handle                | Use for |
-|---------------------------|-----------------------|---------|
-| `add_ro_device()`         | `ReadOnlyDevice<T>`   | Values that only the driver changes (sensors, status). |
-| `add_rw_device()`         | `ReadWriteDevice<T>`  | Values that are only changed by DrMem settings (a timer's `enable`, a memory variable.) |
-| `add_overridable_device()`| `OverridableDevice<T>`| Hardware that can also be changed outside of DrMem (smart bulbs, switches.) |
+| Method                    | Handle                   | Use for |
+|---------------------------|--------------------------|---------|
+| `add_ro_device()`         | `ReadOnlyDevice<T, R>`   | Values that only the driver changes (sensors, status). |
+| `add_rw_device()`         | `ReadWriteDevice<T, R>`  | Values that are only changed by DrMem settings (a timer's `enable`, a memory variable.) |
+| `add_overridable_device()`| `OverridableDevice<T, R>`| Hardware that can also be changed outside of DrMem (smart bulbs, switches.) |
 
 The parameters are the base name, the optional sub-path, optional units
 (a string like `"%"` or `"W/m²"`), and the `max_history` hint.
-(`add_overridable_device()` also takes the override duration.)
+(`add_overridable_device()` also takes the override duration.) The
+value type `T` isn't passed explicitly. It's inferred from the field
+types of the device set, so declaring a field as
+`ReadWriteDevice<bool, R>` is how you make `enable` a boolean device.
+
+The instance's `prefix` is added automatically: a device registered
+with the base name `"output"` on an instance with the prefix
+`basement:sump-alarm` is named `basement:sump-alarm:output`. If a
+sub-path is given, it goes between the two (`prefix:subpath:base-name`),
+which lets a driver that manages several pieces of hardware keep each
+piece's devices together (the `hue` driver does this for each light.)
 
 Some things to keep in mind:
 
