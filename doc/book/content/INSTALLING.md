@@ -48,13 +48,13 @@ If you don't include `graphql`, `drmemd` has no client interface: it runs its dr
 
 ### Drivers (optional)
 
-The seven internal drivers (`timer`, `memory`, `latch`, `counter`, `cycle`, `map`, and `integrate`) are always included. Drivers that talk to specific hardware or services are optional so you don't carry code you won't use:
+The eight internal drivers (`counter`, `cycle`, `expression`, `integrate`, `latch`, `map`, `memory`, and `timer`) are always included. Drivers that talk to specific hardware or services are optional so you don't carry code you won't use:
 
 | Feature                 | Driver       | Needs                                                  |
 |-------------------------|--------------|--------------------------------------------------------|
 | `drmem-drv-hue`         | `hue`        | A Philips Hue bridge (v2 API).                         |
 | `drmem-drv-ntp`         | `ntp`        | A local `ntpd` to monitor.                             |
-| `drmem-drv-sump`        | `sump`       | The author's custom sump pump monitor.                 |
+| `drmem-drv-sump`        | `sump-gpio`  | The author's custom sump pump monitor.                 |
 | `drmem-drv-tplink`      | `tplink`     | TP-Link (Kasa) devices on the local network.           |
 | `drmem-drv-weather-wu`  | `weather-wu` | A Weather Underground account and station.             |
 | `all-drivers`           | all of them  |                                                        |
