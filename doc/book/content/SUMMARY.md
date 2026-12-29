@@ -28,7 +28,7 @@
 
 ## Driver Directory
 
-- [Available Drivers](DRIVER_LIST.md)
+- [Included Drivers](DRIVER_TABLE.md)
 - [Device Sets](DEVICE_SETS.md)
 
 ## Extending DrMem
@@ -37,7 +37,6 @@
   - Driver Specifications
   - Driver Architecture
   - Adding Drivers to `DrMem`
-- [Included Drivers](DRIVER_TABLE.md)
 
 ## APIs
 
