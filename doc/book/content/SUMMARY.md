@@ -6,6 +6,14 @@
   - Building
     - Features
 
+## Tutorials
+
+- [The Basics](TUTORIAL.md)
+- [Logic Blocks](TUTORIAL2.md)
+- [Time, Sun, and Chaining Blocks](TUTORIAL3.md)
+- [Building Blocks: the Internal Drivers](TUTORIAL4.md)
+- [Templates](TUTORIAL5.md)
+
 ## Using DrMem
 
 - [What are Devices?](DEVICES.md)
@@ -16,11 +24,11 @@
   - Simple Storage
   - Redis Storage
 - [Configuration](CONFIGURATION.md)
-- [Logic Nodes](LOGIC_NODES.md)
+- [Logic Blocks](LOGIC_BLOCKS.md)
 
 ## Driver Directory
 
-- [Available Drivers](DRIVER_LIST.md)
+- [Included Drivers](DRIVER_TABLE.md)
 - [Device Sets](DEVICE_SETS.md)
 
 ## Extending DrMem
@@ -29,7 +37,6 @@
   - Driver Specifications
   - Driver Architecture
   - Adding Drivers to `DrMem`
-- [Included Drivers](DRIVER_TABLE.md)
 
 ## APIs
 
