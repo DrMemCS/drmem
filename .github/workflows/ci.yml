@@ -22,10 +22,7 @@ jobs:
       matrix:
         backend: [simple-backend, redis-backend]
         client: [no-client, graphql]
-
-        # Redis without a client API to retrieve it is useless. Disable
-        # that combination.
-
+        # Redis without a client API to retrieve it is useless.
         exclude:
           - backend: redis-backend
             client: no-client
@@ -33,21 +30,24 @@ jobs:
     runs-on: ubuntu-latest
 
     steps:
-    - name: Check out
-      uses: actions/checkout@v3
-    - name: Set up cache
-      uses: actions/cache@v3
-      continue-on-error: false
-      with:
-        path: |
-          ~/.cargo/bin/
-          ~/.cargo/registry/index/
-          ~/.cargo/registry/cache/
-          ~/.cargo/git/db/
-          target/
-        key: ${{ runner.os }}-cargo-${{ hashFiles('**/Cargo.lock') }}
-        restore-keys: ${{ runner.os }}-cargo-
-    - name: Lint
-      run: cargo fmt --all -- --check
-    - name: Run tests
-      run: cargo test --verbose --workspace --features ${{ matrix.client }},${{ matrix.backend }}
+      - name: Check out
+        uses: actions/checkout@v4
+
+      - name: Install Rust toolchain
+        uses: dtolnay/rust-toolchain@stable
+        with:
+          toolchain: ${{ inputs.rust-version || 'stable' }}
+          components: rustfmt
+
+      - name: Cache Cargo builds
+        uses: Swatinem/rust-cache@v2
+        with:
+          shared-key: "${{ matrix.backend }}-${{ matrix.client }}"
+          # Optional: add workspaces if this is a multi-crate layout
+          # workspaces: ". -> target"
+
+      - name: Lint
+        run: cargo fmt --all -- --check
+
+      - name: Run tests
+        run: cargo test --workspace --features ${{ matrix.client }},${{ matrix.backend }}
