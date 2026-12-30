@@ -1,8 +1,8 @@
-# Logic Node Expression Reference
+# Logic Node Programming Guide
 
-This chapter is the reference for the expression language used by logic nodes. For the configuration file layout (`inputs`, `outputs`, `defs`, `exprs`) see the Logic Nodes chapter; this chapter describes what you can write inside those strings.
+This chapter is the reference for the expression language used by logic blocks (and by the `expression` driver). For the configuration file layout (`inputs`, `outputs`, `defs`, `exprs`) see [Logic Blocks](LOGIC_BLOCKS.md); this chapter describes what you can write inside those strings.
 
-- [Logic Node Expression Reference](#logic-node-expression-reference)
+- [Logic Node Programming Guide](#logic-node-programming-guide)
   - [Overview](#overview)
   - [Lexical rules](#lexical-rules)
   - [Types and literals](#types-and-literals)

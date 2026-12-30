@@ -241,11 +241,11 @@ Values have one of five types. The same types are used by devices.
 
 | Type    | Literals                                     | Notes |
 |---------|----------------------------------------------|-------|
-| boolean | `true`, `false`                              | Lowercase only. |
-| integer | `10`, `-5`                                   | 32-bit, signed. |
-| float   | `1.5`, `-0.25`, `1.0e3`                      | 64-bit. A digit is required before the decimal point. |
+| boolean | `true`, `false`                              | Any case (`TRUE` works.) |
+| integer | `10`, `-5`                                   | 32-bit, signed. A leading `-` is the unary minus operator; `-5` is folded into a literal. |
+| float   | `1.5`, `-0.25`, `.5`, `1.`, `1.0e3`, `1e3`   | 64-bit. It needs a decimal point or an exponent; otherwise it's an integer. |
 | string  | `"text"`                                     | No embedded quotes and no escape sequences. |
-| color   | `#ff8000`, `#ff800080`, `#f80`, `#4000K`, `#4000K@50%` | RGB(A) or white color temperature (2000 to 6500 Kelvin) with an optional alpha. |
+| color   | `#ff8000`, `#ff800080`, `#f80`, `#red`, `#4000K`, `#4000K@50%` | RGB(A), an SVG/CSS color name (any case), or a white color temperature (2000 to 6500 Kelvin) with an optional alpha. |
 
 **The type of an expression must match the type of its output device.**
 If it doesn't, the driver rejects the setting and DrMem logs
@@ -266,14 +266,13 @@ From the lowest to the highest precedence (use parentheses to group):
 | `=`, `<>`, `<`, `<=`, `>`, `>=` | numbers (any mix of int and float) or strings; `=` and `<>` also accept booleans | boolean. They can't be chained: use `and`. |
 | `+`, `-` | numbers (booleans count as 0 and 1) | integer or float |
 | `*`, `/`, `%` | numbers | integer or float. Integer division truncates; a zero divisor, or a `%` divisor that isn't positive, gives no value. |
-| `not` | boolean | boolean; applies to the single factor that follows it |
+| `not`, unary `-` | boolean (`not`) or number (`-`) | same type; applies to the single factor that follows it: `-{a} * 2` is `(-{a}) * 2` |
 
-Two traps:
+Operators of the same precedence group from the left: `10 - 3 - 2` is
+`(10 - 3) - 2`, or 5. Use parentheses to group differently.
 
-- Operators of the same precedence group to the **right**: `10 - 3 - 2`
-  is `10 - (3 - 2)`, or 9. Use parentheses.
-- `-` directly in front of a digit is part of the number: write
-  `{a} - 1`, not `{a} -1`.
+One trap: `not` binds tighter than the comparisons, so `not {a} = {b}` is
+`(not {a}) = {b}`. Write `not ({a} = {b})` or `{a} <> {b}`.
 
 ### Conditionals and Functions
 
@@ -290,11 +289,11 @@ value (so nothing is sent.) Conditionals nest, as in
 |----------|---------|
 | `coalesce(A, B, ...)` | The first argument that has a value. |
 | `blend(TOP, ..., BOTTOM)` | The colors composited using their alpha, top layer first. Layers with no value are skipped. |
-| `with_alpha(COLOR, ALPHA)` | The color with a new alpha; `ALPHA` is a float from 0.0 (transparent) to 1.0 (opaque), and values outside the range are clipped. |
-| `brightness(COLOR)` | The perceived brightness of a color as a float. |
+| `with_alpha(COLOR, ALPHA)` | The color with a new alpha; `ALPHA` is a number from 0 (transparent) to 1 (opaque), either a float or an integer, and values outside the range are clipped. |
+| `brightness(COLOR)` | The perceived brightness of a color as a float. `COLOR` can be any expression that has a color value. |
 
-Keywords and function names are case-insensitive (`IF`, `Coalesce`.) `not`,
-`and`, `or`, `true`, and `false` must be lowercase.
+Keywords and function names are case-insensitive (`IF`, `Coalesce`, `NOT`,
+`TRUE`.) Variable and built-in names inside braces are case-sensitive.
 
 ### Built-in Variables
 
