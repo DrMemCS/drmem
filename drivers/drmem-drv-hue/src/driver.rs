@@ -97,9 +97,13 @@ impl Instance {
                 .get(url)
                 .send()
                 .await
-                .map_err(|e| Error::OperationError(format!("request failed: {e}")))?
+                .map_err(|e| {
+                    Error::OperationError(format!("request failed: {e}"))
+                })?
                 .error_for_status() // Catch 401, 403, 404, etc.
-                .map_err(|e| Error::OperationError(format!("HTTP error: {e}")))?;
+                .map_err(|e| {
+                    Error::OperationError(format!("HTTP error: {e}"))
+                })?;
 
             // Fetch as text first to allow for debug logging on failure
 
