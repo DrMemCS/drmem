@@ -477,7 +477,7 @@ mod tests {
     use drmem_api::driver::Reporter;
     use std::{collections::HashMap, time};
     use tokio::sync::{mpsc::error::TryRecvError, oneshot};
-    use tokio::time::interval;
+    use tokio::time::{interval, interval_at};
     use tokio_stream::StreamExt;
 
     #[test]
@@ -757,7 +757,14 @@ mod tests {
                 let data = vec![1, 2, 3, 4, 5];
 
                 f.report_value(device::Value::Int(data[0])).await;
-                let mut interval = interval(time::Duration::from_millis(100));
+
+                let mut interval = interval_at(
+                    tokio::time::Instant::now()
+                        + time::Duration::from_millis(10),
+                    time::Duration::from_millis(100),
+                );
+
+                interval.tick().await;
 
                 let now = time::SystemTime::now();
                 let s = db
@@ -765,7 +772,7 @@ mod tests {
                         name.clone(),
                         Some(now.into()),
                         Some(
-                            now.checked_add(time::Duration::from_millis(250))
+                            now.checked_add(time::Duration::from_millis(320))
                                 .unwrap()
                                 .into(),
                         ),
