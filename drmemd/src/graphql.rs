@@ -858,9 +858,12 @@ impl<R: Reporter> SubscriptionRoot<R> {
         debug!("creating monitor for '{}'", &name);
 
         let rx =
-            db.1.monitor_device(name, start, end)
-                .await
-                .map_err(|_| Error::new("device not found"))?;
+            db.1.monitor_device(name, start, end).await.map_err(
+                |e| match e {
+                    drmem_api::Error::InvArgument(msg) => Error::new(msg),
+                    _ => Error::new("device not found"),
+                },
+            )?;
 
         debug!("returning monitor");
 

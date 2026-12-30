@@ -2,7 +2,7 @@
 
 use drmem_api::{driver::RequestChan, Error, Result};
 use futures::future;
-use std::{convert::Infallible, sync::Arc};
+use std::{convert::Infallible, process::ExitCode, sync::Arc};
 use tokio::{sync::Barrier, task::JoinHandle};
 use tracing::{error, info, info_span, warn, Instrument};
 
@@ -215,18 +215,26 @@ async fn run() -> Result<()> {
             tasks.push(wrap_task(tokio::spawn(f)));
         }
 
-        // Now run all the tasks.
+        // Now run all the tasks. None of them should ever finish so,
+        // as soon as one does (or panics), stop and shut down the
+        // whole process instead of limping along without it.
 
-        let _ = future::join_all(tasks).await;
+        let result = future::try_join_all(tasks).await;
 
-        warn!("shutting down")
+        warn!("shutting down");
+        result.map(|_| ())
+    } else {
+        Ok(())
     }
-    Ok(())
 }
 
 #[tokio::main]
-async fn main() {
-    if let Err(e) = run().await {
-        eprintln!("ERROR: {e:?}")
+async fn main() -> ExitCode {
+    match run().await {
+        Ok(()) => ExitCode::SUCCESS,
+        Err(e) => {
+            eprintln!("ERROR: {e:?}");
+            ExitCode::FAILURE
+        }
     }
 }
