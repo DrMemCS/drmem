@@ -26,6 +26,9 @@
 - Run `cargo check` before committing
 - Use `jj` for version control
 - Never use `unsafe` code
+- When fixing bugs, write a unit test that shows the bug. Fix the bug. Then run the unit tests to show the bug was fixed.
+- Prefer using generics over `dyn traits` -- the latter should only be used when there's a need for runtime polymorphism.
+- There's no need to run `cargo test` in a for-loop.
 
 ## Commands
 - Build: `cargo build --features simple-backend,all-drivers,graphql`

@@ -163,11 +163,10 @@ unique; `outputs` has its own. A name with a colon in it, like
 `{local:hour}`, is a [built-in variable](#built-in-variables).
 
 **Give every output exactly one expression.** Each entry in `outputs`
-must be the target of one, and only one, expression in `exprs`. DrMem
-doesn't check this when it loads the configuration, and when the counts
-don't line up (an output with no expression, or two expressions for one
-output) a value can be sent to the wrong device. If an output needs
-different values in different situations, combine them in a single
+should be the target of one, and only one, expression in `exprs`. If two
+expressions target the same output, DrMem refuses to start the block. An
+output with no expression is ignored (a warning is logged). If an output
+needs different values in different situations, combine them in a single
 expression with `if` or `coalesce()`.
 
 ### Definitions (`defs`)
