@@ -122,6 +122,18 @@ pub trait Store {
     ) -> impl Future<Output = Result<device::DataStream<device::Reading>>> + Send + '_;
 }
 
+#[cfg(not(any(feature = "simple-backend", feature = "redis-backend")))]
+compile_error!(
+    "a storage backend is required: enable either `simple-backend` or \
+     `redis-backend`"
+);
+
+#[cfg(all(feature = "simple-backend", feature = "redis-backend"))]
+compile_error!(
+    "`simple-backend` and `redis-backend` are mutually exclusive: enable \
+     only one"
+);
+
 #[cfg(feature = "simple-backend")]
 pub mod simple;
 #[cfg(feature = "simple-backend")]
