@@ -4,7 +4,6 @@ version = "0.8.0"
 authors = ["Rich Neswold <rich.neswold@gmail.com>"]
 edition = "2021"
 description = "Traits and types used internally by the DrMem control system"
-homepage = "https://github.com/DrMemCS/drmem"
 repository = "https://github.com/DrMemCS/drmem"
 license = "MIT"
 categories = ["embedded"]

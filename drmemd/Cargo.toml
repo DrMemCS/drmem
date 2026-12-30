@@ -4,7 +4,6 @@ version = "0.8.0"
 authors = ["Rich Neswold <rich.neswold@gmail.com>"]
 edition = "2021"
 description = "Main process of the DrMem control system"
-homepage = "https://github.com/DrMemCS/drmem"
 repository = "https://github.com/DrMemCS/drmem"
 license = "MIT"
 categories = ["embedded", "hardware-support"]
@@ -169,11 +168,6 @@ version = "0.17"
 default-features = false
 optional = true
 
-[dependencies.rustls-pemfile]
-version = "1"
-default-features = false
-optional = true
-
 # These are features that can be enabled for drmem.
 
 [features]
@@ -189,8 +183,7 @@ redis-backend = ["dep:redis", "graphql"]
 no-client = []
 graphql = ["dep:axum", "dep:axum-server", "dep:async-graphql",
            "dep:async-graphql-axum", "dep:tower", "dep:tower-http",
-           "dep:libmdns", "dep:rustls-pki-types", "dep:ring",
-           "dep:rustls-pemfile"]
+           "dep:libmdns", "dep:rustls-pki-types", "dep:ring"]
 graphiql = ["graphql", "async-graphql/graphiql"]
 
 # Drivers
