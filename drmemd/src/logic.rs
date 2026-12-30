@@ -1308,11 +1308,7 @@ mod test {
         for target in 0..OUTS.len() {
             let cfg = build_config(
                 &[("in", IN1)],
-                &[
-                    ("out1", OUTS[0]),
-                    ("out2", OUTS[1]),
-                    ("out3", OUTS[2]),
-                ],
+                &[("out1", OUTS[0]), ("out2", OUTS[1]), ("out3", OUTS[2])],
                 &[],
                 &[&format!("{{in}} -> {{out{}}}", target + 1)],
             );
@@ -1322,7 +1318,10 @@ mod test {
 
             let (_, _, emu, tx_stop) = Emulator::start(
                 vec![(IN1.into(), rx_in)],
-                OUTS.iter().map(|&d| Arc::<str>::from(d)).zip(tx_outs).collect(),
+                OUTS.iter()
+                    .map(|&d| Arc::<str>::from(d))
+                    .zip(tx_outs)
+                    .collect(),
                 cfg,
             )
             .await
