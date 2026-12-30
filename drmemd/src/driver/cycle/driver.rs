@@ -74,8 +74,8 @@ impl Instance {
     // Updates the state based on new `enable`. Returns a 2-tuple
     // where the first element is a boolean which indicates whether
     // the interval timer should be reset. The second element is the
-    // value with to set the output. If `None`, the output remains
-    // unchanged.
+    // value with which to set the output. If `None`, the output
+    // remains unchanged.
 
     fn update_state(&mut self, val: bool) -> (bool, Option<Value>) {
         match self.state {
@@ -84,7 +84,7 @@ impl Instance {
                     self.state = CycleState::Cycling;
                     self.index = 0;
 
-                    let value = &self.enabled[self.index];
+                    let value = &self.enabled[0];
 
                     (
                         true,
@@ -136,14 +136,15 @@ impl<R: Reporter> driver::API<R> for Instance {
     }
 
     async fn run(&mut self, devices: &mut Self::HardwareType) -> Infallible {
-        let mut timer = time::interval(self.millis);
+        let mut timer =
+            time::interval_at(time::Instant::now() + self.millis, self.millis);
 
         if self.enabled_at_boot {
             self.state = CycleState::Cycling;
             devices.d_enable.report_update(true).await;
             devices
                 .d_output
-                .report_update(self.enabled[self.index].clone())
+                .report_update(self.enabled[0].clone())
                 .await;
         } else {
             devices.d_enable.report_update(false).await;
