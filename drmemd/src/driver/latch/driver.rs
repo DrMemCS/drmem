@@ -17,6 +17,8 @@ enum LatchState {
 
 pub struct Instance {
     state: LatchState,
+    trigger: bool,
+    reset: bool,
     active_value: Value,
     inactive_value: Value,
 }
@@ -32,6 +34,8 @@ impl<'a> Instance {
     pub fn new(active_value: Value, inactive_value: Value) -> Instance {
         Instance {
             state: LatchState::Idle,
+            trigger: false,
+            reset: false,
             active_value,
             inactive_value,
         }
@@ -63,6 +67,29 @@ impl<'a> Instance {
             LatchState::Tripped => (None, None),
         }
     }
+
+    // Handles a new setting of the `trigger` device. Only a
+    // `false` to `true` transition trips the latch. Returns the
+    // values, if any, to report to the `output` device, in order.
+
+    fn on_trigger(
+        &mut self,
+        trigger: bool,
+    ) -> (Option<&Value>, Option<&Value>) {
+        let reset = self.reset;
+        let rising = !self.trigger && trigger;
+
+        self.trigger = trigger;
+        self.update_state(reset, rising)
+    }
+
+    // Handles a new setting of the `reset` device. Returns the
+    // values, if any, to report to the `output` device, in order.
+
+    fn on_reset(&mut self, reset: bool) -> (Option<&Value>, Option<&Value>) {
+        self.reset = reset;
+        self.update_state(reset, false)
+    }
 }
 
 impl<R: Reporter> driver::API<R> for Instance {
@@ -79,9 +106,6 @@ impl<R: Reporter> driver::API<R> for Instance {
     }
 
     async fn run(&mut self, devices: &mut Self::HardwareType) -> Infallible {
-        let mut reset = false;
-        let mut trigger = false;
-
         // Initialize the reported state of the latch.
 
         devices.d_trigger.report_update(false).await;
@@ -99,20 +123,18 @@ impl<R: Reporter> driver::API<R> for Instance {
             #[rustfmt::skip]
             let result = tokio::select! {
                 Some((b, reply)) = d_trigger.next_setting() => {
-                    let result = self.update_state(reset, !trigger && b);
+                    let result = self.on_trigger(b);
 
                     reply.ok(b);
                     devices.d_trigger.report_update(b).await;
-                    trigger = b;
                     result
                 }
 
                 Some((b, reply)) = d_reset.next_setting() => {
-                    let result = self.update_state(reset, false);
+                    let result = self.on_reset(b);
 
                     reply.ok(b);
                     devices.d_reset.report_update(b).await;
-                    reset = b;
                     result
                 }
             };
@@ -201,5 +223,42 @@ mod tests {
             assert_eq!(Some(&Value::Bool(false)), b);
         }
         assert_eq!(latch.state, LatchState::Idle);
+    }
+
+    // The `on_*` helpers track the levels of the `trigger` and
+    // `reset` devices. Setting `reset` to `true` has to release a
+    // tripped latch immediately, not on the next event.
+
+    #[test]
+    fn test_inputs() {
+        let on = Value::Bool(true);
+        let off = Value::Bool(false);
+        let mut latch = Instance::new(on.clone(), off.clone());
+
+        // Only a rising edge of `trigger` trips the latch.
+
+        assert_eq!((Some(&on), None), latch.on_trigger(true));
+        assert_eq!(latch.state, LatchState::Tripped);
+        assert_eq!((None, None), latch.on_trigger(true));
+        assert_eq!((None, None), latch.on_trigger(false));
+        assert_eq!(latch.state, LatchState::Tripped);
+
+        // Setting `reset` releases the latch right away.
+
+        assert_eq!((Some(&off), None), latch.on_reset(true));
+        assert_eq!(latch.state, LatchState::Idle);
+
+        // While `reset` is held, a rising edge of `trigger` pulses
+        // the output instead of tripping the latch.
+
+        assert_eq!((Some(&on), Some(&off)), latch.on_trigger(true));
+        assert_eq!(latch.state, LatchState::Idle);
+
+        // Once `reset` is released, the latch can trip again.
+
+        assert_eq!((None, None), latch.on_reset(false));
+        assert_eq!((None, None), latch.on_trigger(false));
+        assert_eq!((Some(&on), None), latch.on_trigger(true));
+        assert_eq!(latch.state, LatchState::Tripped);
     }
 }
