@@ -5,7 +5,7 @@ use drmem_api::{
 };
 use std::convert::Infallible;
 use tokio::time::{self, Duration};
-use tracing::{debug, info};
+use tracing::debug;
 
 use super::{config, device};
 
@@ -162,7 +162,7 @@ impl<R: Reporter> driver::API<R> for Instance {
             .await;
 
         loop {
-            info!("state {:?} : waiting for event", &self.state);
+            debug!("state {:?} : waiting for event", &self.state);
 
             #[rustfmt::skip]
             tokio::select! {
