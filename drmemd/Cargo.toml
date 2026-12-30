@@ -131,11 +131,6 @@ version = "7"
 default-features = false
 optional = true
 
-[dependencies.async-stream]
-version = "0.3"
-default-features = false
-optional = true
-
 [dependencies.axum]
 version = "0.8"
 default-features = false
@@ -193,9 +188,9 @@ redis-backend = ["dep:redis", "graphql"]
 
 no-client = []
 graphql = ["dep:axum", "dep:axum-server", "dep:async-graphql",
-           "dep:async-graphql-axum", "dep:async-stream", "dep:tower",
-           "dep:tower-http", "dep:libmdns", "dep:rustls-pki-types",
-           "dep:ring", "dep:rustls-pemfile"]
+           "dep:async-graphql-axum", "dep:tower", "dep:tower-http",
+           "dep:libmdns", "dep:rustls-pki-types", "dep:ring",
+           "dep:rustls-pemfile"]
 graphiql = ["graphql", "async-graphql/graphiql"]
 
 # Drivers
