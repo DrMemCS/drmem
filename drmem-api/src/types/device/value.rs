@@ -77,7 +77,7 @@ impl fmt::Display for Value {
                 write!(f, "\"")
             }
             Value::Color(ColorType::Ccta { kelvin, a }) => {
-                write!(f, "\"#{:04x}K", kelvin)?;
+                write!(f, "\"#{kelvin}K")?;
                 if *a < 255 {
                     write!(f, "@{a}")?;
                 }
