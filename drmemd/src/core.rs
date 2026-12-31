@@ -85,29 +85,30 @@ impl State {
             }
 
             client::Request::SetDevice(trans) => {
-                let fut = self
+                let result = self
                     .backend
-                    .set_device(trans.req.0.clone(), trans.req.1.clone());
+                    .set_device(&trans.req.0, trans.req.1.clone())
+                    .await;
 
-                trans.reply(fut.await)
+                trans.reply(result)
             }
 
             client::Request::GetSettingChan(trans) => {
-                let fut = self
+                let result = self
                     .backend
-                    .get_setting_chan(trans.req.0.clone(), trans.req.1);
+                    .get_setting_chan(&trans.req.0, trans.req.1)
+                    .await;
 
-                trans.reply(fut.await)
+                trans.reply(result)
             }
 
             client::Request::MonitorDevice(trans) => {
-                let fut = self.backend.monitor_device(
-                    trans.req.0.clone(),
-                    trans.req.1,
-                    trans.req.2,
-                );
+                let result = self
+                    .backend
+                    .monitor_device(&trans.req.0, trans.req.1, trans.req.2)
+                    .await;
 
-                trans.reply(fut.await)
+                trans.reply(result)
             }
         }
     }

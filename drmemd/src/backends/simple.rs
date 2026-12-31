@@ -308,12 +308,12 @@ impl Store for SimpleStore {
         Ok(res)
     }
 
-    async fn set_device(
-        &self,
-        name: device::Name,
+    async fn set_device<'a>(
+        &'a self,
+        name: &'a device::Name,
         value: device::Value,
     ) -> Result<device::Value> {
-        if let Some(di) = self.0.get(&name) {
+        if let Some(di) = self.0.get(name) {
             if let Some(tx) = &di.tx_setting {
                 let (tx_rpy, rx_rpy) = oneshot::channel();
 
@@ -336,12 +336,12 @@ impl Store for SimpleStore {
         }
     }
 
-    async fn get_setting_chan(
-        &self,
-        name: device::Name,
+    async fn get_setting_chan<'a>(
+        &'a self,
+        name: &'a device::Name,
         _own: bool,
     ) -> Result<TxDeviceSetting> {
-        if let Some(di) = self.0.get(&name) {
+        if let Some(di) = self.0.get(name) {
             if let Some(tx) = &di.tx_setting {
                 return Ok(tx.clone());
             }
@@ -354,16 +354,16 @@ impl Store for SimpleStore {
     // which returns the last value reported for the device followed
     // by all new updates.
 
-    async fn monitor_device(
-        &mut self,
-        name: device::Name,
+    async fn monitor_device<'a>(
+        &'a mut self,
+        name: &'a device::Name,
         start: Option<DateTime<Utc>>,
         end: Option<DateTime<Utc>>,
     ) -> Result<device::DataStream<device::Reading>> {
         // Look-up the name of the device. If it doesn't exist, return
         // an error.
 
-        if let Some(di) = self.0.get(&name) {
+        if let Some(di) = self.0.get(name) {
             // Lock the mutex which protects the broadcast channel and
             // the device's last values.
 
@@ -377,6 +377,7 @@ impl Store for SimpleStore {
                 // low-level details and doesn't expect them so we
                 // filter the errors, but report them to the log.
 
+                let name = name.to_owned();
                 let strm =
                     BroadcastStream::new(chan).filter_map(move |entry| {
                         match entry {
@@ -505,7 +506,7 @@ mod tests {
                 f.report_value(device::Value::Int(data[0])).await;
 
                 let s = db
-                    .monitor_device(name.clone(), None, None)
+                    .monitor_device(&name, None, None)
                     .await
                     .unwrap()
                     .timeout(time::Duration::from_millis(100));
@@ -541,7 +542,7 @@ mod tests {
                 f.report_value(device::Value::Int(data[1])).await;
 
                 let s = db
-                    .monitor_device(name.clone(), None, None)
+                    .monitor_device(&name, None, None)
                     .await
                     .unwrap()
                     .timeout(time::Duration::from_millis(100));
@@ -588,7 +589,7 @@ mod tests {
 
                 let s = db
                     .monitor_device(
-                        name.clone(),
+                        &name,
                         Some(time::SystemTime::now().into()),
                         None,
                     )
@@ -631,7 +632,7 @@ mod tests {
 
                 let s = db
                     .monitor_device(
-                        name.clone(),
+                        &name,
                         Some(time::SystemTime::now().into()),
                         None,
                     )
@@ -679,7 +680,7 @@ mod tests {
 
                 let s = db
                     .monitor_device(
-                        name.clone(),
+                        &name,
                         None,
                         Some(time::SystemTime::now().into()),
                     )
@@ -724,7 +725,7 @@ mod tests {
                 let now = time::SystemTime::now();
                 let s = db
                     .monitor_device(
-                        name.clone(),
+                        &name,
                         Some(
                             now.checked_sub(time::Duration::from_millis(500))
                                 .unwrap()
@@ -769,7 +770,7 @@ mod tests {
                 let now = time::SystemTime::now();
                 let s = db
                     .monitor_device(
-                        name.clone(),
+                        &name,
                         Some(now.into()),
                         Some(
                             now.checked_add(time::Duration::from_millis(320))
@@ -814,7 +815,7 @@ mod tests {
                 let now = time::SystemTime::now();
                 let s = db
                     .monitor_device(
-                        name.clone(),
+                        &name,
                         Some(now.into()),
                         Some(
                             now.checked_add(time::Duration::from_millis(250))
@@ -859,7 +860,7 @@ mod tests {
                 let now = time::SystemTime::now();
                 let s = db
                     .monitor_device(
-                        name.clone(),
+                        &name,
                         Some(
                             now.checked_add(time::Duration::from_millis(150))
                                 .unwrap()

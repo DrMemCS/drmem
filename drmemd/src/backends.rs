@@ -92,11 +92,11 @@ pub trait Store {
     // Sends a request to a driver to set its device to the specified
     // value.
 
-    fn set_device(
-        &self,
-        name: device::Name,
+    fn set_device<'a>(
+        &'a self,
+        name: &'a device::Name,
         value: device::Value,
-    ) -> impl Future<Output = Result<device::Value>> + Send + '_;
+    ) -> impl Future<Output = Result<device::Value>> + Send + 'a;
 
     // Obtains the `mpsc::Sender<>` handle associated with the
     // specified device. This handle can be used to send settings to
@@ -106,20 +106,20 @@ pub trait Store {
     // When it gets supported, requesters can decide whether they
     // should set it to true.
 
-    fn get_setting_chan(
-        &self,
-        name: device::Name,
+    fn get_setting_chan<'a>(
+        &'a self,
+        name: &'a device::Name,
         own: bool,
-    ) -> impl Future<Output = Result<driver::TxDeviceSetting>> + Send + '_;
+    ) -> impl Future<Output = Result<driver::TxDeviceSetting>> + Send + 'a;
 
     // Creates a stream that yields values of a device as it updates.
 
-    fn monitor_device(
-        &mut self,
-        name: device::Name,
+    fn monitor_device<'a>(
+        &'a mut self,
+        name: &'a device::Name,
         start: Option<DateTime<Utc>>,
         end: Option<DateTime<Utc>>,
-    ) -> impl Future<Output = Result<device::DataStream<device::Reading>>> + Send + '_;
+    ) -> impl Future<Output = Result<device::DataStream<device::Reading>>> + Send + 'a;
 }
 
 #[cfg(not(any(feature = "simple-backend", feature = "redis-backend")))]

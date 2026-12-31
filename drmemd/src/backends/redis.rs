@@ -950,12 +950,12 @@ impl Store for RedisStore {
     // This method implements the set_device mutation in the GraphQL
     // API.
 
-    async fn set_device(
-        &self,
-        name: device::Name,
+    async fn set_device<'a>(
+        &'a self,
+        name: &'a device::Name,
         value: device::Value,
     ) -> Result<device::Value> {
-        if let Some(tx) = self.table.get(&name) {
+        if let Some(tx) = self.table.get(name) {
             let (tx_rpy, rx_rpy) = oneshot::channel();
 
             // Send the request and return from the function with the
@@ -978,21 +978,21 @@ impl Store for RedisStore {
         }
     }
 
-    async fn get_setting_chan(
-        &self,
-        name: device::Name,
+    async fn get_setting_chan<'a>(
+        &'a self,
+        name: &'a device::Name,
         _own: bool,
     ) -> Result<TxDeviceSetting> {
-        if let Some(tx) = self.table.get(&name) {
+        if let Some(tx) = self.table.get(name) {
             Ok(tx.clone())
         } else {
             Err(Error::NotFound)
         }
     }
 
-    async fn monitor_device(
-        &mut self,
-        name: device::Name,
+    async fn monitor_device<'a>(
+        &'a mut self,
+        name: &'a device::Name,
         start: Option<DateTime<Utc>>,
         end: Option<DateTime<Utc>>,
     ) -> Result<device::DataStream<device::Reading>> {
