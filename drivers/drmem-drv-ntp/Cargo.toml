@@ -3,6 +3,7 @@ name = "drmem-drv-ntp"
 version = "0.7.1"
 authors = ["Rich Neswold <rich.neswold@gmail.com>"]
 edition = "2021"
+rust-version.workspace = true
 description = "DrMem driver which monitors ntpd daemons"
 repository = "https://github.com/DrMemCS/drmem"
 license = "MIT"

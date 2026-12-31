@@ -3,6 +3,7 @@ name = "drmem-drv-weather-wu"
 version = "0.7.1"
 authors = ["Rich Neswold <rich.neswold@gmail.com>"]
 edition = "2021"
+rust-version.workspace = true
 description = "DrMem driver which gets Weather Underground data"
 repository = "https://github.com/DrMemCS/drmem"
 license = "MIT"

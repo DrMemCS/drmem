@@ -19,7 +19,7 @@
 
 ## Rules
 - Responses shouldn't be chatty -- keep it terse but informative
-- Prefer minimal patches
+- Prefer code changes to be as minimal as possible
 - Prefer functional solutions over imperative
 - Run `cargo check` after code changes
 - Do not edit generated files directly
@@ -29,6 +29,7 @@
 - When fixing bugs, write a unit test that shows the bug. Fix the bug. Then run the unit tests to show the bug was fixed.
 - Prefer using generics over `dyn traits` -- the latter should only be used when there's a need for runtime polymorphism.
 - There's no need to run `cargo test` in a for-loop.
+- Never use shell commands to read or modify files - always use the commands provided by the editor
 
 ## Commands
 - Build: `cargo build --features simple-backend,all-drivers,graphql`

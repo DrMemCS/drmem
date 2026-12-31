@@ -7,6 +7,9 @@ members = [
 default-members = ["drmemd"]
 resolver = "2"
 
+[workspace.package]
+rust-version = "1.85"
+
 [workspace.dependencies]
 chrono = { version = "0.4", default-features = false }
 futures = { version = "0.3", default-features = false, features = ["std"] }
