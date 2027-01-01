@@ -9,14 +9,25 @@ use drmem_api::device;
 
 pub mod template;
 
-fn def_log_level() -> String {
-    String::from("warn")
+#[derive(Clone, Copy, Deserialize)]
+#[serde(rename_all = "lowercase")]
+enum LogLevel {
+    Trace,
+    Debug,
+    Info,
+    Warn,
+}
+
+impl Default for LogLevel {
+    fn default() -> Self {
+        Self::Warn
+    }
 }
 
 #[derive(Deserialize)]
 pub struct Config {
-    #[serde(default = "def_log_level")]
-    log_level: String,
+    #[serde(default)]
+    log_level: LogLevel,
     pub latitude: f64,
     pub longitude: f64,
     #[cfg(feature = "graphql")]
@@ -31,11 +42,11 @@ pub struct Config {
 
 impl<'a> Config {
     pub fn get_log_level(&self) -> Level {
-        match self.log_level.as_str() {
-            "info" => Level::INFO,
-            "debug" => Level::DEBUG,
-            "trace" => Level::TRACE,
-            _ => Level::WARN,
+        match self.log_level {
+            LogLevel::Info => Level::INFO,
+            LogLevel::Debug => Level::DEBUG,
+            LogLevel::Trace => Level::TRACE,
+            LogLevel::Warn => Level::WARN,
         }
     }
 
@@ -57,7 +68,7 @@ impl<'a> Config {
 impl Default for Config {
     fn default() -> Self {
         Config {
-            log_level: String::from("warn"),
+            log_level: LogLevel::Warn,
             latitude: 0.0,
             longitude: 0.0,
             #[cfg(feature = "graphql")]
@@ -213,9 +224,9 @@ where
 fn apply_cmdline(mut cfg: Config, cmdline: &CommandLine) -> Config {
     match cmdline.verbose {
         0 => (),
-        1 => cfg.log_level = String::from("info"),
-        2 => cfg.log_level = String::from("debug"),
-        _ => cfg.log_level = String::from("trace"),
+        1 => cfg.log_level = LogLevel::Info,
+        2 => cfg.log_level = LogLevel::Debug,
+        _ => cfg.log_level = LogLevel::Trace,
     };
 
     cfg
@@ -244,23 +255,31 @@ fn parse_config(contents: &str) -> Result<Config> {
         })
 }
 
-async fn from_file(path: &str) -> Option<Result<Config>> {
+async fn from_file(path: &str) -> Result<Option<Config>> {
     use tokio::fs;
 
-    if let Ok(contents) = fs::read(path).await {
-        let contents = String::from_utf8_lossy(&contents);
+    match fs::read(path).await {
+        Ok(contents) => {
+            let contents = String::from_utf8(contents).map_err(|e| {
+                Error::ConfigError(format!(
+                    "configuration file '{path}' isn't valid UTF-8: {e}"
+                ))
+            })?;
 
-        Some(parse_config(&contents))
-    } else {
-        None
+            parse_config(&contents).map(Some)
+        }
+        Err(e) if e.kind() == std::io::ErrorKind::NotFound => Ok(None),
+        Err(e) => Err(Error::ConfigError(format!(
+            "couldn't read configuration file '{path}': {e}"
+        ))),
     }
 }
 
 async fn load_cfg(path: Option<&str>) -> Result<Config> {
     match path {
-        Some(path) => from_file(path)
-            .await
-            .unwrap_or_else(|| Ok(Config::default())),
+        Some(path) => from_file(path).await?.ok_or_else(|| {
+            Error::ConfigError(format!("configuration file '{path}' not found"))
+        }),
         None => find_cfg().await,
     }
 }
@@ -295,8 +314,8 @@ async fn find_cfg() -> Result<Config> {
     for dir in dirs {
         let file = format!("{}{}", &dir, CFG_FILE);
 
-        if let Some(cfg) = from_file(&file).await {
-            return cfg;
+        if let Some(cfg) = from_file(&file).await? {
+            return Ok(cfg);
         }
     }
     Ok(Config::default())
@@ -340,44 +359,46 @@ fn dump_config(cfg: &Config) {
     }
 }
 
-#[tracing::instrument(name = "loading config")]
-pub async fn get() -> Option<Config> {
-    let cmdline = parse_cmdline(env::args_os());
+async fn configure(cmdline: CommandLine) -> Result<Option<Config>> {
+    let cfg =
+        apply_cmdline(load_cfg(cmdline.config.as_deref()).await?, &cmdline);
 
-    match load_cfg(cmdline.config.as_deref()).await {
-        Ok(cfg) => {
-            let cfg = apply_cmdline(cfg, &cmdline);
-
-            if cmdline.print_cfg {
-                dump_config(&cfg);
-                None
-            } else {
-                Some(cfg)
-            }
-        }
-        Err(e) => {
-            println!("{e}");
-            None
-        }
+    if cmdline.print_cfg {
+        dump_config(&cfg);
+        Ok(None)
+    } else {
+        Ok(Some(cfg))
     }
+}
+
+#[tracing::instrument(name = "loading config")]
+pub async fn get() -> Result<Option<Config>> {
+    configure(parse_cmdline(env::args_os())).await
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
+    use std::sync::atomic::{AtomicU64, Ordering};
+    use std::time::{SystemTime, UNIX_EPOCH};
 
-    #[tokio::test]
-    async fn test_explicit_config_file() {
-        use std::time::{SystemTime, UNIX_EPOCH};
+    static TEMP_CONFIG_ID: AtomicU64 = AtomicU64::new(0);
 
-        let path = env::temp_dir().join(format!(
-            "drmemd-config-{}-{}.toml",
+    fn temp_config_path() -> std::path::PathBuf {
+        env::temp_dir().join(format!(
+            "drmemd-config-{}-{}-{}.toml",
             std::process::id(),
             SystemTime::now()
                 .duration_since(UNIX_EPOCH)
                 .unwrap()
-                .as_nanos()
-        ));
+                .as_nanos(),
+            TEMP_CONFIG_ID.fetch_add(1, Ordering::Relaxed)
+        ))
+    }
+
+    #[tokio::test]
+    async fn test_explicit_config_file() {
+        let path = temp_config_path();
         tokio::fs::write(
             &path,
             "latitude = 12.5\nlongitude = -34.5\nlog_level = \"trace\"\n",
@@ -397,6 +418,103 @@ mod tests {
         assert_eq!(cfg.latitude, 12.5);
         assert_eq!(cfg.longitude, -34.5);
         assert_eq!(cfg.get_log_level(), Level::TRACE);
+    }
+
+    #[tokio::test]
+    async fn test_verbosity_overrides_config_file() {
+        let path = temp_config_path();
+        tokio::fs::write(
+            &path,
+            "latitude = 12.5\nlongitude = -34.5\nlog_level = \"warn\"\n",
+        )
+        .await
+        .unwrap();
+
+        let cmdline = CommandLine {
+            config: Some(path.to_string_lossy().into_owned()),
+            verbose: 2,
+            print_cfg: false,
+        };
+        let cfg = configure(cmdline).await.unwrap().unwrap();
+
+        tokio::fs::remove_file(path).await.unwrap();
+
+        assert_eq!(cfg.get_log_level(), Level::DEBUG);
+    }
+
+    #[tokio::test]
+    async fn test_print_config_is_successful_early_exit() {
+        let path = temp_config_path();
+        tokio::fs::write(&path, "latitude = 12.5\nlongitude = -34.5\n")
+            .await
+            .unwrap();
+
+        let cmdline = CommandLine {
+            config: Some(path.to_string_lossy().into_owned()),
+            verbose: 0,
+            print_cfg: true,
+        };
+        let result = configure(cmdline).await;
+
+        tokio::fs::remove_file(path).await.unwrap();
+
+        assert!(matches!(result, Ok(None)));
+    }
+
+    #[tokio::test]
+    async fn test_explicit_config_file_must_exist() {
+        let path = temp_config_path();
+        let error = match load_cfg(Some(path.to_str().unwrap())).await {
+            Err(error) => error,
+            Ok(_) => panic!("missing configuration file was accepted"),
+        };
+
+        assert!(matches!(error, Error::ConfigError(_)));
+    }
+
+    #[tokio::test]
+    async fn test_configuration_errors_are_propagated() {
+        let path = temp_config_path();
+        let cmdline = CommandLine {
+            config: Some(path.to_string_lossy().into_owned()),
+            verbose: 0,
+            print_cfg: false,
+        };
+
+        assert!(matches!(
+            configure(cmdline).await,
+            Err(Error::ConfigError(_))
+        ));
+    }
+
+    #[tokio::test]
+    async fn test_config_file_read_errors_are_reported() {
+        let path = temp_config_path();
+        tokio::fs::create_dir(&path).await.unwrap();
+
+        let error = match load_cfg(Some(path.to_str().unwrap())).await {
+            Err(error) => error,
+            Ok(_) => panic!("directory was accepted as a configuration file"),
+        };
+
+        tokio::fs::remove_dir(path).await.unwrap();
+
+        assert!(matches!(error, Error::ConfigError(_)));
+    }
+
+    #[tokio::test]
+    async fn test_config_file_must_be_utf8() {
+        let path = temp_config_path();
+        tokio::fs::write(&path, [0xff, 0xfe]).await.unwrap();
+
+        let error = match load_cfg(Some(path.to_str().unwrap())).await {
+            Err(error) => error,
+            Ok(_) => panic!("invalid UTF-8 was accepted"),
+        };
+
+        tokio::fs::remove_file(path).await.unwrap();
+
+        assert!(matches!(error, Error::ConfigError(_)));
     }
 
     #[test]
@@ -458,6 +576,19 @@ log_level = "warn"
             Ok(cfg) => assert_eq!(cfg.get_log_level(), Level::WARN),
             Err(e) => panic!("TOML parse error: {}", e),
         }
+    }
+
+    #[test]
+    fn test_unknown_log_level_is_rejected() {
+        let result = parse_config(
+            r#"
+latitude = -45.0
+longitude = 45.0
+log_level = "verbose"
+"#,
+        );
+
+        assert!(matches!(result, Err(Error::ConfigError(_))));
     }
 
     #[cfg(feature = "graphql")]

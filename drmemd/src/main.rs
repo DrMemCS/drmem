@@ -25,10 +25,10 @@ mod graphql;
 // returns `None` if the program should exit (because a command line
 // option asked for a "usage" message, for instance.)
 
-async fn init_app() -> Option<config::Config> {
+async fn init_app() -> Result<Option<config::Config>> {
     // If a configuration is returned, set up the logger.
 
-    if let Some(cfg) = config::get().await {
+    if let Some(cfg) = config::get().await? {
         // Initialize the log system. The max log level is determined
         // by the user (either through the config file or the command
         // line.)
@@ -40,9 +40,9 @@ async fn init_app() -> Option<config::Config> {
 
         tracing::subscriber::set_global_default(subscriber)
             .expect("Unable to set global default subscriber");
-        Some(cfg)
+        Ok(Some(cfg))
     } else {
-        None
+        Ok(None)
     }
 }
 
@@ -74,7 +74,7 @@ async fn wrap_task(
 // health.
 
 async fn run() -> Result<()> {
-    if let Some(cfg) = init_app().await {
+    if let Some(cfg) = init_app().await? {
         let drv_tbl = driver::DriverDb::<
             <backends::Instance as backends::Store>::Reporter,
         >::create();
