@@ -848,6 +848,42 @@ fn eval_as_lteq_expr(
     Some(device::Value::Bool(result))
 }
 
+#[derive(Clone, Copy)]
+enum IntOperation {
+    Add,
+    Subtract,
+    Multiply,
+    Divide,
+    Remainder,
+}
+
+impl fmt::Display for IntOperation {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        f.write_str(match self {
+            Self::Add => "add",
+            Self::Subtract => "subtract",
+            Self::Multiply => "multiply",
+            Self::Divide => "divide",
+            Self::Remainder => "compute the remainder of",
+        })
+    }
+}
+
+fn checked_int_result<F>(
+    a: i32,
+    b: i32,
+    operation: IntOperation,
+    checked: F,
+) -> Option<device::Value>
+where
+    F: FnOnce(i32, i32) -> Option<i32>,
+{
+    checked(a, b).map(device::Value::Int).or_else(|| {
+        error!("integer overflow: cannot {operation} {a} and {b}");
+        None
+    })
+}
+
 #[inline(never)]
 fn eval_as_add_expr(
     a: &Expr,
@@ -859,37 +895,42 @@ fn eval_as_add_expr(
     let val_a = eval(a, inp, time, solar)?;
     let val_b = eval(b, inp, time, solar)?;
 
-    let result = match (&val_a, &val_b) {
+    match (&val_a, &val_b) {
         (device::Value::Int(a), device::Value::Int(b)) => {
-            device::Value::Int(a + b)
+            checked_int_result(*a, *b, IntOperation::Add, i32::checked_add)
         }
-        (device::Value::Bool(a), device::Value::Int(b)) => {
-            device::Value::Int(*a as i32 + b)
-        }
-        (device::Value::Int(a), device::Value::Bool(b)) => {
-            device::Value::Int(a + *b as i32)
-        }
+        (device::Value::Bool(a), device::Value::Int(b)) => checked_int_result(
+            *a as i32,
+            *b,
+            IntOperation::Add,
+            i32::checked_add,
+        ),
+        (device::Value::Int(a), device::Value::Bool(b)) => checked_int_result(
+            *a,
+            *b as i32,
+            IntOperation::Add,
+            i32::checked_add,
+        ),
         (device::Value::Flt(a), device::Value::Flt(b)) => {
-            device::Value::Flt(a + b)
+            Some(device::Value::Flt(a + b))
         }
         (device::Value::Bool(a), device::Value::Flt(b)) => {
-            device::Value::Flt(*a as u8 as f64 + b)
+            Some(device::Value::Flt(*a as u8 as f64 + b))
         }
         (device::Value::Flt(a), device::Value::Bool(b)) => {
-            device::Value::Flt(a + *b as u8 as f64)
+            Some(device::Value::Flt(a + *b as u8 as f64))
         }
         (device::Value::Int(a), device::Value::Flt(b)) => {
-            device::Value::Flt(*a as f64 + b)
+            Some(device::Value::Flt(*a as f64 + b))
         }
         (device::Value::Flt(a), device::Value::Int(b)) => {
-            device::Value::Flt(a + *b as f64)
+            Some(device::Value::Flt(a + *b as f64))
         }
         (a, b) => {
             error!("cannot add {} and {} types together", &a, &b);
-            return None;
+            None
         }
-    };
-    Some(result)
+    }
 }
 
 #[inline(never)]
@@ -903,37 +944,42 @@ fn eval_as_sub_expr(
     let val_a = eval(a, inp, time, solar)?;
     let val_b = eval(b, inp, time, solar)?;
 
-    let result = match (&val_a, &val_b) {
+    match (&val_a, &val_b) {
         (device::Value::Int(a), device::Value::Int(b)) => {
-            device::Value::Int(a - b)
+            checked_int_result(*a, *b, IntOperation::Subtract, i32::checked_sub)
         }
-        (device::Value::Bool(a), device::Value::Int(b)) => {
-            device::Value::Int(*a as i32 - b)
-        }
-        (device::Value::Int(a), device::Value::Bool(b)) => {
-            device::Value::Int(a - *b as i32)
-        }
+        (device::Value::Bool(a), device::Value::Int(b)) => checked_int_result(
+            *a as i32,
+            *b,
+            IntOperation::Subtract,
+            i32::checked_sub,
+        ),
+        (device::Value::Int(a), device::Value::Bool(b)) => checked_int_result(
+            *a,
+            *b as i32,
+            IntOperation::Subtract,
+            i32::checked_sub,
+        ),
         (device::Value::Flt(a), device::Value::Flt(b)) => {
-            device::Value::Flt(a - b)
+            Some(device::Value::Flt(a - b))
         }
         (device::Value::Bool(a), device::Value::Flt(b)) => {
-            device::Value::Flt(*a as u8 as f64 - b)
+            Some(device::Value::Flt(*a as u8 as f64 - b))
         }
         (device::Value::Flt(a), device::Value::Bool(b)) => {
-            device::Value::Flt(a - *b as u8 as f64)
+            Some(device::Value::Flt(a - *b as u8 as f64))
         }
         (device::Value::Int(a), device::Value::Flt(b)) => {
-            device::Value::Flt(*a as f64 - b)
+            Some(device::Value::Flt(*a as f64 - b))
         }
         (device::Value::Flt(a), device::Value::Int(b)) => {
-            device::Value::Flt(a - *b as f64)
+            Some(device::Value::Flt(a - *b as f64))
         }
         (a, b) => {
             error!("cannot subtract {} and {} types together", &a, &b);
-            return None;
+            None
         }
-    };
-    Some(result)
+    }
 }
 
 #[inline(never)]
@@ -947,37 +993,42 @@ fn eval_as_mul_expr(
     let val_a = eval(a, inp, time, solar)?;
     let val_b = eval(b, inp, time, solar)?;
 
-    let result = match (&val_a, &val_b) {
+    match (&val_a, &val_b) {
         (device::Value::Int(a), device::Value::Int(b)) => {
-            device::Value::Int(a * b)
+            checked_int_result(*a, *b, IntOperation::Multiply, i32::checked_mul)
         }
-        (device::Value::Bool(a), device::Value::Int(b)) => {
-            device::Value::Int(*a as i32 * b)
-        }
-        (device::Value::Int(a), device::Value::Bool(b)) => {
-            device::Value::Int(a * *b as i32)
-        }
+        (device::Value::Bool(a), device::Value::Int(b)) => checked_int_result(
+            *a as i32,
+            *b,
+            IntOperation::Multiply,
+            i32::checked_mul,
+        ),
+        (device::Value::Int(a), device::Value::Bool(b)) => checked_int_result(
+            *a,
+            *b as i32,
+            IntOperation::Multiply,
+            i32::checked_mul,
+        ),
         (device::Value::Flt(a), device::Value::Flt(b)) => {
-            device::Value::Flt(a * b)
+            Some(device::Value::Flt(a * b))
         }
         (device::Value::Bool(a), device::Value::Flt(b)) => {
-            device::Value::Flt(*a as u8 as f64 * b)
+            Some(device::Value::Flt(*a as u8 as f64 * b))
         }
         (device::Value::Flt(a), device::Value::Bool(b)) => {
-            device::Value::Flt(a * *b as u8 as f64)
+            Some(device::Value::Flt(a * *b as u8 as f64))
         }
         (device::Value::Int(a), device::Value::Flt(b)) => {
-            device::Value::Flt(*a as f64 * b)
+            Some(device::Value::Flt(*a as f64 * b))
         }
         (device::Value::Flt(a), device::Value::Int(b)) => {
-            device::Value::Flt(a * *b as f64)
+            Some(device::Value::Flt(a * *b as f64))
         }
         (a, b) => {
             error!("cannot multiply {} and {} types together", &a, &b);
-            return None;
+            None
         }
-    };
-    Some(result)
+    }
 }
 
 #[inline(never)]
@@ -991,25 +1042,24 @@ fn eval_as_div_expr(
     let val_a = eval(a, inp, time, solar)?;
     let val_b = eval(b, inp, time, solar)?;
 
-    let result = match (&val_a, &val_b) {
+    match (&val_a, &val_b) {
         (device::Value::Int(a), device::Value::Int(b)) if *b != 0 => {
-            device::Value::Int(a / b)
+            checked_int_result(*a, *b, IntOperation::Divide, i32::checked_div)
         }
         (device::Value::Flt(a), device::Value::Flt(b)) if *b != 0.0 => {
-            device::Value::Flt(a / b)
+            Some(device::Value::Flt(a / b))
         }
         (device::Value::Int(a), device::Value::Flt(b)) if *b != 0.0 => {
-            device::Value::Flt(*a as f64 / b)
+            Some(device::Value::Flt(*a as f64 / b))
         }
         (device::Value::Flt(a), device::Value::Int(b)) if *b != 0 => {
-            device::Value::Flt(a / *b as f64)
+            Some(device::Value::Flt(a / *b as f64))
         }
         (a, b) => {
             error!("cannot divide {} by {}", &a, &b);
-            return None;
+            None
         }
-    };
-    Some(result)
+    }
 }
 
 #[inline(never)]
@@ -1023,25 +1073,29 @@ fn eval_as_rem_expr(
     let val_a = eval(a, inp, time, solar)?;
     let val_b = eval(b, inp, time, solar)?;
 
-    let result = match (&val_a, &val_b) {
+    match (&val_a, &val_b) {
         (device::Value::Int(a), device::Value::Int(b)) if *b > 0 => {
-            device::Value::Int(a % b)
+            checked_int_result(
+                *a,
+                *b,
+                IntOperation::Remainder,
+                i32::checked_rem,
+            )
         }
         (device::Value::Flt(a), device::Value::Flt(b)) if *b > 0.0 => {
-            device::Value::Flt(a % b)
+            Some(device::Value::Flt(a % b))
         }
         (device::Value::Int(a), device::Value::Flt(b)) if *b > 0.0 => {
-            device::Value::Flt(*a as f64 % b)
+            Some(device::Value::Flt(*a as f64 % b))
         }
         (device::Value::Flt(a), device::Value::Int(b)) if *b > 0 => {
-            device::Value::Flt(a % *b as f64)
+            Some(device::Value::Flt(a % *b as f64))
         }
         (a, b) => {
             error!("cannot compute remainder of {} from {}", &b, &a);
-            return None;
+            None
         }
-    };
-    Some(result)
+    }
 }
 
 #[inline(never)]
@@ -3169,6 +3223,33 @@ mod tests {
     }
 
     #[test]
+    fn test_eval_integer_overflow() {
+        let time = Arc::new((chrono::Utc::now(), chrono::Local::now()));
+        let expressions = [
+            Expr::Add(
+                Box::new(Expr::Lit(device::Value::Int(i32::MAX))),
+                Box::new(Expr::Lit(device::Value::Int(1))),
+            ),
+            Expr::Sub(
+                Box::new(Expr::Lit(device::Value::Int(i32::MIN))),
+                Box::new(Expr::Lit(device::Value::Int(1))),
+            ),
+            Expr::Mul(
+                Box::new(Expr::Lit(device::Value::Int(i32::MAX))),
+                Box::new(Expr::Lit(device::Value::Int(2))),
+            ),
+            Expr::Div(
+                Box::new(Expr::Lit(device::Value::Int(i32::MIN))),
+                Box::new(Expr::Lit(device::Value::Int(-1))),
+            ),
+        ];
+
+        for expression in expressions {
+            assert_eq!(eval(&expression, &[], &time, None), None);
+        }
+    }
+
+    #[test]
     fn test_eval() {
         const FALSE: device::Value = device::Value::Bool(false);
         let time = Arc::new((chrono::Utc::now(), chrono::Local::now()));
@@ -3605,6 +3686,16 @@ mod tests {
             )),
             Expr::Lit(device::Value::Bool(false))
         );
+    }
+
+    #[test]
+    fn test_optimizer_preserves_overflowing_expression() {
+        let expression = Expr::Div(
+            Box::new(Expr::Lit(device::Value::Int(i32::MIN))),
+            Box::new(Expr::Lit(device::Value::Int(-1))),
+        );
+
+        assert_eq!(optimize(expression.clone()), expression);
     }
 
     #[test]

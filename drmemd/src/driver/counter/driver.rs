@@ -3,6 +3,7 @@ use drmem_api::{
     Result,
 };
 use std::convert::Infallible;
+use tracing::error;
 
 use super::{config, device};
 
@@ -29,7 +30,10 @@ impl Instance {
         match self {
             Instance::Waiting(count) => {
                 if val {
-                    let temp = *count + 1;
+                    let Some(temp) = count.checked_add(1) else {
+                        error!("counter overflow: cannot increment {count}");
+                        return None;
+                    };
 
                     *self = Instance::Tripped(temp);
                     return Some(temp);
@@ -128,5 +132,13 @@ mod tests {
         assert_eq!(counter.get_count(), 0);
         assert_eq!(counter.incrememt(false), None);
         assert_eq!(counter.incrememt(true), Some(1));
+    }
+
+    #[test]
+    fn test_counter_overflow() {
+        let mut counter = Instance::Waiting(i32::MAX);
+
+        assert_eq!(counter.incrememt(true), None);
+        assert_eq!(counter.get_count(), i32::MAX);
     }
 }
