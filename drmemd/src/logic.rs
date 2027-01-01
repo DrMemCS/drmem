@@ -1,6 +1,11 @@
 use drmem_api::{client, device, driver, Result};
 use futures::future::{join_all, pending};
-use std::{collections::HashMap, convert::Infallible, sync::Arc};
+use std::{
+    collections::{HashMap, HashSet},
+    convert::Infallible,
+    hash::Hash,
+    sync::Arc,
+};
 use tokio::{
     sync::{broadcast, oneshot, Barrier},
     task::JoinHandle,
@@ -92,6 +97,25 @@ pub struct Node {
     solar_ch: Option<broadcast::Receiver<solar::Info>>,
     def_exprs: Vec<compile::Program>,
     exprs: Vec<(compile::Program, Output)>,
+}
+
+fn ensure_unique<'a, T>(
+    values: impl IntoIterator<Item = &'a T>,
+    make_error: impl Fn(&T) -> drmem_api::Error,
+) -> Result<()>
+where
+    T: Eq + Hash + 'a,
+{
+    let mut values = values.into_iter();
+    let mut seen = HashSet::with_capacity(values.size_hint().0);
+
+    values.try_for_each(|value| {
+        if seen.insert(value) {
+            Ok(())
+        } else {
+            Err(make_error(value))
+        }
+    })
 }
 
 impl Node {
@@ -235,35 +259,16 @@ impl Node {
         // We add the devices in another set and make sure all are
         // unique.
 
-        {
-            use std::collections::HashSet;
-
-            let mut name_set: HashSet<&String> =
-                HashSet::with_capacity(cfg.inputs.len() + cfg.defs.len());
-            let mut dev_set: HashSet<&device::Name> =
-                HashSet::with_capacity(cfg.inputs.len());
-
-            for (ref k, ref v) in &cfg.inputs {
-                if !name_set.insert(k) {
-                    return Err(drmem_api::Error::ConfigError(format!(
-                        "name '{k}' is defined more than once in 'inputs'"
-                    )));
-                }
-                if !dev_set.insert(v) {
-                    return Err(drmem_api::Error::ConfigError(format!(
-                        "device '{v}' is defined more than once in 'inputs'"
-                    )));
-                }
-            }
-
-            for ref k in cfg.defs.keys() {
-                if !name_set.insert(k) {
-                    return Err(drmem_api::Error::ConfigError(format!(
-                        "'{k}' is defined in 'defs' and 'inputs' sections",
-                    )));
-                }
-            }
-        }
+        ensure_unique(cfg.inputs.keys().chain(cfg.defs.keys()), |name| {
+            drmem_api::Error::ConfigError(format!(
+                "'{name}' is defined in 'defs' and 'inputs' sections",
+            ))
+        })?;
+        ensure_unique(cfg.inputs.values(), |dev| {
+            drmem_api::Error::ConfigError(format!(
+                "device '{dev}' is defined more than once in 'inputs'"
+            ))
+        })?;
 
         // Validate the outputs.
         //
@@ -271,33 +276,22 @@ impl Node {
         // name is already in the set, we return an error. We add the
         // devices in another set and make sure all are unique.
 
-        {
-            use std::collections::HashSet;
-
-            if cfg.outputs.is_empty() {
-                return Err(drmem_api::Error::ConfigError(
-                    "configuration doesn't define any outputs".into(),
-                ));
-            }
-
-            let mut name_set: HashSet<&str> =
-                HashSet::with_capacity(cfg.outputs.len());
-            let mut dev_set: HashSet<&device::Name> =
-                HashSet::with_capacity(cfg.outputs.len());
-
-            for (ref k, ref v) in &cfg.outputs {
-                if !name_set.insert(k.as_str()) {
-                    return Err(drmem_api::Error::ConfigError(format!(
-                        "name '{k}' is defined more than once in 'outputs'",
-                    )));
-                }
-                if !dev_set.insert(v) {
-                    return Err(drmem_api::Error::ConfigError(format!(
-                        "device '{v}' is defined more than once in 'outputs'",
-                    )));
-                }
-            }
+        if cfg.outputs.is_empty() {
+            return Err(drmem_api::Error::ConfigError(
+                "configuration doesn't define any outputs".into(),
+            ));
         }
+
+        ensure_unique(cfg.outputs.keys(), |name| {
+            drmem_api::Error::ConfigError(format!(
+                "name '{name}' is defined more than once in 'outputs'",
+            ))
+        })?;
+        ensure_unique(cfg.outputs.values(), |dev| {
+            drmem_api::Error::ConfigError(format!(
+                "device '{dev}' is defined more than once in 'outputs'",
+            ))
+        })?;
 
         let (inputs, in_stream, def_exprs) =
             Node::setup_inputs(&c_req, &cfg.inputs, &cfg.defs).await?;
