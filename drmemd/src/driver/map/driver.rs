@@ -227,6 +227,19 @@ values = [{ start = 8, end = 11, value = \"there\" },
 
             assert!(cfg.is_err());
         }
+
+        // The reversed range overlaps the range whose raw start is
+        // lower.
+
+        {
+            let cfg = make_cfg(
+                "default = 100
+values = [{ start = 10, end = 5, value = \"there\" },
+          { start = 7, end = 8, value = \"world\" }]",
+            );
+
+            assert!(cfg.is_err());
+        }
     }
 
     #[test]
@@ -262,6 +275,23 @@ values = [{ start = 0, end = 1, value = \"hello\" }]",
                     end: Some(1),
                     value: device::Value::Str("hello".into())
                 }],
+            );
+        }
+
+        {
+            let cfg = make_cfg(
+                "default = 100
+values = [{ start = 10, end = 5, value = \"hello\" }]",
+            )
+            .unwrap();
+
+            assert_eq!(
+                cfg.values,
+                vec![config::Entry {
+                    start: 5,
+                    end: Some(10),
+                    value: device::Value::Str("hello".into())
+                }]
             );
         }
 
