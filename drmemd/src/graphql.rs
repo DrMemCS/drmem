@@ -98,7 +98,7 @@ struct SettingData {
 /// obsolete in a short time.
 struct DeviceHistory {
     /// Total number of points in backend storage.
-    total_points: i32,
+    total_points: u64,
     /// The oldest data point in storage. If the total is 0, then this field
     /// will be null. Note that this value is accurate at the time of this
     /// query. However, at any moment, the oldest data point could be thrown
@@ -119,6 +119,30 @@ struct DeviceInfo<R: Reporter> {
     driver_name: driver::Name,
     history: DeviceHistory,
     db: crate::driver::DriverDb<R>,
+}
+
+fn device_info_from_reply<R: Reporter>(
+    reply: &client::DevInfoReply,
+    db: crate::driver::DriverDb<R>,
+) -> DeviceInfo<R> {
+    DeviceInfo {
+        device_name: reply.name.to_string(),
+        units: reply.units.clone(),
+        settable: reply.settable,
+        driver_name: reply.driver.clone(),
+        history: DeviceHistory {
+            total_points: reply.total_points,
+            first_point: reply.first_point.as_ref().map(|v| Reading {
+                device: reply.name.to_string(),
+                ..v.into()
+            }),
+            last_point: reply.last_point.as_ref().map(|v| Reading {
+                device: reply.name.to_string(),
+                ..v.into()
+            }),
+        },
+        db,
+    }
 }
 
 fn driver_info<R: Reporter>(
@@ -413,28 +437,7 @@ impl<R: Reporter + Clone> Query<R> {
             .map(|v| {
                 v.iter()
                     .filter(filt)
-                    .map(|e| DeviceInfo {
-                        device_name: e.name.to_string(),
-                        units: e.units.clone(),
-                        settable: e.settable,
-                        driver_name: e.driver.clone(),
-                        history: DeviceHistory {
-                            total_points: e.total_points as i32,
-                            first_point: e.first_point.as_ref().map(|v| {
-                                Reading {
-                                    device: e.name.to_string(),
-                                    ..v.into()
-                                }
-                            }),
-                            last_point: e.last_point.as_ref().map(|v| {
-                                Reading {
-                                    device: e.name.to_string(),
-                                    ..v.into()
-                                }
-                            }),
-                        },
-                        db: db.0.clone(),
-                    })
+                    .map(|e| device_info_from_reply(e, db.0.clone()))
                     .collect()
             })
             .map_err(|_| Error::new("error looking-up device"))
@@ -1383,6 +1386,26 @@ TBj0/VLZjmmx6BEP3ojY+x1J96relc8geMJgEtslQIxq/H5COEBkEveegeGTLg==
         assert!(super::color_from_components(vec![-1, 0]).is_err());
         assert!(super::color_from_components(vec![2700, 256]).is_err());
         assert!(super::color_from_components(vec![0, 0, 0, 256]).is_err());
+    }
+
+    #[test]
+    fn test_device_info_preserves_large_history_count() {
+        let reply = drmem_api::client::DevInfoReply {
+            name: "path:device".try_into().unwrap(),
+            units: None,
+            settable: false,
+            total_points: u32::MAX as u64 + 1,
+            first_point: None,
+            last_point: None,
+            driver: "counter".into(),
+        };
+
+        let info = super::device_info_from_reply(
+            &reply,
+            crate::driver::DriverDb::<MockReporter>::create(),
+        );
+
+        assert_eq!(info.history.total_points, u32::MAX as u64 + 1);
     }
 
     #[tokio::test]

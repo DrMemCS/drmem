@@ -701,7 +701,11 @@ impl RedisStore {
             .and_then(move |v| {
                 let info = if v.length > 0 {
                     client::DevInfoReply {
-                        total_points: v.length as u32,
+                        total_points: u64::try_from(v.length).map_err(|e| {
+                            Error::BackendError(format!(
+                                "history count is too large: {e}"
+                            ))
+                        })?,
                         first_point: Some(Self::stream_id_to_reading(
                             &v.first_entry,
                         )?),
