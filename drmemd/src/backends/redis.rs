@@ -1334,6 +1334,13 @@ $11\r\ndevice#info\r\n"
 $4\r\nKEYS\r
 $14\r\n*weather*#info\r\n"
         );
+        assert_eq!(
+            &RedisStore::match_pattern_cmd(Some("house:*:output"))
+                .get_packed_command(),
+            b"*2\r
+$4\r\nKEYS\r
+$19\r\nhouse:*:output#info\r\n"
+        );
     }
 
     #[test]

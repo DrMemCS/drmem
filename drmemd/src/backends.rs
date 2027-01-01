@@ -81,8 +81,9 @@ pub trait Store {
     // On success, this method should return an array of
     // `client::DevInfoReply` data. If a `pattern` is specified, only
     // device names matching the pattern should be returned. The
-    // grammar of the pattern is the one used by Redis (to be
-    // consistent across back-ends.)
+    // pattern supports Redis-style glob syntax: `?` matches one
+    // character and `*` matches zero or more characters, including
+    // path separators.
 
     fn get_device_info<'a>(
         &'a mut self,

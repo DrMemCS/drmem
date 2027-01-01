@@ -388,7 +388,7 @@ impl<R: Reporter + Clone> Query<R> {
         &self,
         ctx: &Context<'_>,
         #[graphql(
-            desc = "If this argument is provided, the query returns information for devices whose name matches the pattern. The pattern uses 'globbing' grammar: '?' matches one character, '*' matches zero or more, '**' matches arbitrary levels of the path (between ':'s)."
+            desc = "If this argument is provided, the query returns information for devices whose name matches the pattern. The pattern uses 'globbing' grammar: '?' matches one character and '*' matches zero or more characters, including ':' path separators."
         )]
         pattern: Option<String>,
         #[graphql(

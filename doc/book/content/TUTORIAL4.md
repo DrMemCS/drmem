@@ -125,7 +125,7 @@ mutation {
 }
 ```
 
-Look at `house:level:output`. It will be "warm". (You can look at any device with `deviceInfo(pattern: "house:**")`.) Now set the temperature to 95.0. These things happen:
+Look at `house:level:output`. It will be "warm". (You can look at any device with `deviceInfo(pattern: "house:*")`.) Now set the temperature to 95.0. These things happen:
 
 - `house:level:output` becomes "hot".
 - `house:alarm:output` becomes `true` since the latch trips.
