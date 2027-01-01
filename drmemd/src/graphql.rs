@@ -120,6 +120,18 @@ struct DeviceInfo<R: Reporter> {
     db: crate::driver::DriverDb<R>,
 }
 
+fn driver_info<R: Reporter>(
+    db: &crate::driver::DriverDb<R>,
+    driver_name: &driver::Name,
+) -> Option<DriverInfo<R>> {
+    db.get_driver(driver_name).map(|di| DriverInfo {
+        name: driver_name.clone(),
+        summary: di.0,
+        description: di.1,
+        _phant: std::marker::PhantomData,
+    })
+}
+
 #[Object]
 impl<R: Reporter> DeviceInfo<R> {
     /// The name of the device.
@@ -138,16 +150,8 @@ impl<R: Reporter> DeviceInfo<R> {
     }
 
     /// Information about the driver that implements this device.
-    async fn driver(&self) -> DriverInfo<R> {
-        self.db
-            .get_driver(&self.driver_name)
-            .map(|di| DriverInfo {
-                name: self.driver_name.clone(),
-                summary: di.0,
-                description: di.1,
-                _phant: std::marker::PhantomData,
-            })
-            .unwrap()
+    async fn driver(&self) -> Option<DriverInfo<R>> {
+        driver_info(&self.db, &self.driver_name)
     }
 
     async fn history(&self) -> &DeviceHistory {
@@ -1370,6 +1374,13 @@ TBj0/VLZjmmx6BEP3ojY+x1J96relc8geMJgEtslQIxq/H5COEBkEveegeGTLg==
 		"CA:42:DD:41:74:5F:D0:B8:1E:B9:02:36:2C:F9:D8:BF:71:9D:A1:BD:1B:1E:FC:94:6F:5B:4C:99:F4:2C:1B:9E"
 	    )
 	);
+    }
+
+    #[tokio::test]
+    async fn test_missing_driver_returns_none() {
+        let db = crate::driver::DriverDb::<MockReporter>::create();
+
+        assert!(super::driver_info(&db, &"*missing*".into()).is_none());
     }
 
     // Mock Reporter for testing
