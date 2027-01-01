@@ -162,7 +162,17 @@ pub struct Logic {
     pub outputs: HashMap<String, device::Name>,
 }
 
-fn from_cmdline(mut cfg: Config) -> (bool, Config) {
+struct CommandLine {
+    config: Option<String>,
+    verbose: u8,
+    print_cfg: bool,
+}
+
+fn parse_cmdline<I, T>(args: I) -> CommandLine
+where
+    I: IntoIterator<Item = T>,
+    T: Into<std::ffi::OsString> + Clone,
+{
     use clap::{crate_version, Arg, ArgAction, Command};
 
     // Define the command line arguments.
@@ -191,21 +201,24 @@ fn from_cmdline(mut cfg: Config) -> (bool, Config) {
                 .action(ArgAction::SetTrue)
                 .help("Displays the configuration and exits"),
         )
-        .get_matches();
+        .get_matches_from(args);
 
-    // The number of '-v' options determines the log level.
+    CommandLine {
+        config: matches.get_one::<String>("config").cloned(),
+        verbose: matches.get_count("verbose"),
+        print_cfg: matches.get_flag("print_cfg"),
+    }
+}
 
-    match matches.get_count("verbose") {
+fn apply_cmdline(mut cfg: Config, cmdline: &CommandLine) -> Config {
+    match cmdline.verbose {
         0 => (),
         1 => cfg.log_level = String::from("info"),
         2 => cfg.log_level = String::from("debug"),
         _ => cfg.log_level = String::from("trace"),
     };
 
-    // Return the config built from the command line and a flag
-    // indicating the user wants the final configuration displayed.
-
-    (matches.get_flag("print_cfg"), cfg)
+    cfg
 }
 
 fn parse_config(contents: &str) -> Result<Config> {
@@ -240,6 +253,15 @@ async fn from_file(path: &str) -> Option<Result<Config>> {
         Some(parse_config(&contents))
     } else {
         None
+    }
+}
+
+async fn load_cfg(path: Option<&str>) -> Result<Config> {
+    match path {
+        Some(path) => from_file(path)
+            .await
+            .unwrap_or_else(|| Ok(Config::default())),
+        None => find_cfg().await,
     }
 }
 
@@ -320,11 +342,13 @@ fn dump_config(cfg: &Config) {
 
 #[tracing::instrument(name = "loading config")]
 pub async fn get() -> Option<Config> {
-    match find_cfg().await {
-        Ok(cfg) => {
-            let (print_cfg, cfg) = from_cmdline(cfg);
+    let cmdline = parse_cmdline(env::args_os());
 
-            if print_cfg {
+    match load_cfg(cmdline.config.as_deref()).await {
+        Ok(cfg) => {
+            let cfg = apply_cmdline(cfg, &cmdline);
+
+            if cmdline.print_cfg {
                 dump_config(&cfg);
                 None
             } else {
@@ -341,6 +365,39 @@ pub async fn get() -> Option<Config> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[tokio::test]
+    async fn test_explicit_config_file() {
+        use std::time::{SystemTime, UNIX_EPOCH};
+
+        let path = env::temp_dir().join(format!(
+            "drmemd-config-{}-{}.toml",
+            std::process::id(),
+            SystemTime::now()
+                .duration_since(UNIX_EPOCH)
+                .unwrap()
+                .as_nanos()
+        ));
+        tokio::fs::write(
+            &path,
+            "latitude = 12.5\nlongitude = -34.5\nlog_level = \"trace\"\n",
+        )
+        .await
+        .unwrap();
+
+        let cmdline = parse_cmdline([
+            std::ffi::OsStr::new("drmemd"),
+            std::ffi::OsStr::new("--config"),
+            path.as_os_str(),
+        ]);
+        let cfg = load_cfg(cmdline.config.as_deref()).await.unwrap();
+
+        tokio::fs::remove_file(path).await.unwrap();
+
+        assert_eq!(cfg.latitude, 12.5);
+        assert_eq!(cfg.longitude, -34.5);
+        assert_eq!(cfg.get_log_level(), Level::TRACE);
+    }
 
     #[test]
     fn test_config() {
