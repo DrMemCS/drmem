@@ -84,7 +84,8 @@ struct SettingData {
     /// Placeholder for string values.
     f_string: Option<String>,
     #[graphql(name = "color")]
-    /// Placeholder for color values.
+    /// Placeholder for color values. RGBA values contain three or four
+    /// components. CCTA values contain Kelvin and alpha components.
     f_color: Option<Vec<i32>>,
 }
 
@@ -531,12 +532,12 @@ impl<R: Reporter> Mutation<R> {
         }
     }
 
-    // Helper function which returns a closure that converts a color
-    // value to a `Reading` type.
+    // Helper function which returns a closure that converts a color value to a
+    // `Reading` type.
 
     fn color_to_reading(
         name: String,
-    ) -> impl FnOnce(palette::LinSrgba<u8>) -> Reading {
+    ) -> impl FnOnce(device::ColorType) -> Reading {
         |v| Reading {
             device: name,
             stamp: Utc::now(),
@@ -544,17 +545,56 @@ impl<R: Reporter> Mutation<R> {
             float_value: None,
             bool_value: None,
             string_value: None,
-            color_value: Some(if v.alpha == 255 {
-                vec![v.red as i32, v.green as i32, v.blue as i32]
-            } else {
-                vec![
-                    v.red as i32,
-                    v.green as i32,
-                    v.blue as i32,
-                    v.alpha as i32,
-                ]
-            }),
+            color_value: Some(color_to_components(&v)),
         }
+    }
+}
+
+fn color_to_components(color: &device::ColorType) -> Vec<i32> {
+    match color {
+        device::ColorType::Rgba { color } if color.alpha == 255 => {
+            vec![color.red as i32, color.green as i32, color.blue as i32]
+        }
+        device::ColorType::Rgba { color } => vec![
+            color.red as i32,
+            color.green as i32,
+            color.blue as i32,
+            color.alpha as i32,
+        ],
+        device::ColorType::Ccta { kelvin, a } => {
+            vec![*kelvin as i32, *a as i32]
+        }
+    }
+}
+
+fn color_from_components(value: Vec<i32>) -> Result<device::ColorType> {
+    match value.as_slice() {
+        [kelvin, a] => match (u16::try_from(*kelvin), u8::try_from(*a)) {
+            (Ok(kelvin), Ok(a)) => Ok(device::ColorType::Ccta { kelvin, a }),
+            _ => Err(Error::new("color component is out of range")),
+        },
+        [r, g, b] => {
+            match (u8::try_from(*r), u8::try_from(*g), u8::try_from(*b)) {
+                (Ok(r), Ok(g), Ok(b)) => Ok(device::ColorType::Rgba {
+                    color: palette::LinSrgba::new(r, g, b, 255),
+                }),
+                _ => Err(Error::new("color component is out of range")),
+            }
+        }
+        [r, g, b, a] => match (
+            u8::try_from(*r),
+            u8::try_from(*g),
+            u8::try_from(*b),
+            u8::try_from(*a),
+        ) {
+            (Ok(r), Ok(g), Ok(b), Ok(a)) => Ok(device::ColorType::Rgba {
+                color: palette::LinSrgba::new(r, g, b, a),
+            }),
+            _ => Err(Error::new("color component is out of range")),
+        },
+        _ => Err(Error::new(
+            "color values have two, three, or four components",
+        )),
     }
 }
 
@@ -629,44 +669,13 @@ impl<R: Reporter> Mutation<R> {
                 f_bool: None,
                 f_string: None,
                 f_color: Some(v),
-            } => match v[..] {
-                [r, g, b] => {
-                    if let (Ok(r), Ok(g), Ok(b)) =
-                        (u8::try_from(r), u8::try_from(g), u8::try_from(b))
-                    {
-                        Mutation::<R>::perform_setting(
-                            db,
-                            &name,
-                            palette::LinSrgba::<u8>::new(r, g, b, 255),
-                        )
-                        .await
-                        .map(Mutation::<R>::color_to_reading(name))
-                    } else {
-                        Err(Error::new("color component is out of range"))
-                    }
-                }
-                [r, g, b, a] => {
-                    if let (Ok(r), Ok(g), Ok(b), Ok(a)) = (
-                        u8::try_from(r),
-                        u8::try_from(g),
-                        u8::try_from(b),
-                        u8::try_from(a),
-                    ) {
-                        Mutation::perform_setting(
-                            db,
-                            &name,
-                            palette::LinSrgba::<u8>::new(r, g, b, a),
-                        )
-                        .await
-                        .map(Mutation::<R>::color_to_reading(name))
-                    } else {
-                        Err(Error::new("color component is out of range"))
-                    }
-                }
-                _ => Err(Error::new(
-                    "color values have three or four components",
-                )),
-            },
+            } => {
+                let color = color_from_components(v)?;
+
+                Mutation::perform_setting(db, &name, color)
+                    .await
+                    .map(Mutation::<R>::color_to_reading(name))
+            }
 
             SettingData { .. } => {
                 Err(Error::new("must only specify one item of data"))
@@ -699,7 +708,8 @@ struct Reading {
     string_value: Option<Arc<str>>,
     /// Placeholder for color values. Values are a 3-element array holding
     /// red, green, and blue values or a 4-element array holding red, green,
-    /// blue, and alpha values. Each value ranges from 0 - 255.
+    /// blue, and alpha values. CCTA values are a 2-element array holding
+    /// Kelvin and alpha. RGB and alpha values range from 0 - 255.
     color_value: Option<Vec<i32>>,
 }
 
@@ -742,50 +752,15 @@ impl From<&device::Reading> for Reading {
                 string_value: Some(v.clone()),
                 color_value: None,
             },
-            device::Value::Color(device::ColorType::Rgba { color })
-                if color.alpha == 255 =>
-            {
-                Reading {
-                    device: "".into(),
-                    stamp: DateTime::<Utc>::from(value.ts),
-                    int_value: None,
-                    float_value: None,
-                    bool_value: None,
-                    string_value: None,
-                    color_value: Some(vec![
-                        color.red as i32,
-                        color.green as i32,
-                        color.blue as i32,
-                    ]),
-                }
-            }
-            device::Value::Color(device::ColorType::Rgba { color }) => {
-                Reading {
-                    device: "".into(),
-                    stamp: DateTime::<Utc>::from(value.ts),
-                    int_value: None,
-                    float_value: None,
-                    bool_value: None,
-                    string_value: None,
-                    color_value: Some(vec![
-                        color.red as i32,
-                        color.green as i32,
-                        color.blue as i32,
-                        color.alpha as i32,
-                    ]),
-                }
-            }
-            device::Value::Color(device::ColorType::Ccta { kelvin, a }) => {
-                Reading {
-                    device: "".into(),
-                    stamp: DateTime::<Utc>::from(value.ts),
-                    int_value: None,
-                    float_value: None,
-                    bool_value: None,
-                    string_value: None,
-                    color_value: Some(vec![*kelvin as i32, *a as i32]),
-                }
-            }
+            device::Value::Color(color) => Reading {
+                device: "".into(),
+                stamp: DateTime::<Utc>::from(value.ts),
+                int_value: None,
+                float_value: None,
+                bool_value: None,
+                string_value: None,
+                color_value: Some(color_to_components(color)),
+            },
         }
     }
 }
@@ -810,25 +785,8 @@ impl<R: Reporter> SubscriptionRoot<R> {
                 device::Value::Int(v) => reading.int_value = Some(v),
                 device::Value::Flt(v) => reading.float_value = Some(v),
                 device::Value::Str(v) => reading.string_value = Some(v.clone()),
-                device::Value::Color(device::ColorType::Rgba { color })
-                    if color.alpha == 255 =>
-                {
-                    reading.color_value = Some(vec![
-                        color.red as i32,
-                        color.green as i32,
-                        color.blue as i32,
-                    ])
-                }
-                device::Value::Color(device::ColorType::Rgba { color }) => {
-                    reading.color_value = Some(vec![
-                        color.red as i32,
-                        color.green as i32,
-                        color.blue as i32,
-                        color.alpha as i32,
-                    ])
-                }
-                device::Value::Color(device::ColorType::Ccta { kelvin, a }) => {
-                    reading.color_value = Some(vec![kelvin as i32, a as i32])
+                device::Value::Color(color) => {
+                    reading.color_value = Some(color_to_components(&color))
                 }
             }
 
@@ -1374,6 +1332,57 @@ TBj0/VLZjmmx6BEP3ojY+x1J96relc8geMJgEtslQIxq/H5COEBkEveegeGTLg==
 		"CA:42:DD:41:74:5F:D0:B8:1E:B9:02:36:2C:F9:D8:BF:71:9D:A1:BD:1B:1E:FC:94:6F:5B:4C:99:F4:2C:1B:9E"
 	    )
 	);
+    }
+
+    #[test]
+    fn test_ccta_color_round_trip() {
+        let color = drmem_api::device::ColorType::Ccta {
+            kelvin: 2700,
+            a: 128,
+        };
+        let components = super::color_to_components(&color);
+
+        assert_eq!(components, vec![2700, 128]);
+        assert_eq!(super::color_from_components(components).unwrap(), color);
+    }
+
+    #[test]
+    fn test_reading_supports_ccta_color() {
+        let reading = drmem_api::device::Reading {
+            ts: std::time::SystemTime::UNIX_EPOCH,
+            value: drmem_api::device::Value::Color(
+                drmem_api::device::ColorType::Ccta {
+                    kelvin: 4000,
+                    a: 255,
+                },
+            ),
+        };
+
+        assert_eq!(
+            super::Reading::from(&reading).color_value,
+            Some(vec![4000, 255])
+        );
+    }
+
+    #[test]
+    fn test_rgba_color_round_trip() {
+        let color = drmem_api::device::ColorType::Rgba {
+            color: palette::LinSrgba::new(1, 2, 3, 4),
+        };
+        let components = super::color_to_components(&color);
+
+        assert_eq!(components, vec![1, 2, 3, 4]);
+        assert_eq!(super::color_from_components(components).unwrap(), color);
+    }
+
+    #[test]
+    fn test_color_component_bounds() {
+        assert!(
+            super::color_from_components(vec![u16::MAX as i32 + 1, 0]).is_err()
+        );
+        assert!(super::color_from_components(vec![-1, 0]).is_err());
+        assert!(super::color_from_components(vec![2700, 256]).is_err());
+        assert!(super::color_from_components(vec![0, 0, 0, 256]).is_err());
     }
 
     #[tokio::test]
