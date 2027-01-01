@@ -194,8 +194,6 @@ async fn run() -> Result<()> {
 
         #[cfg(feature = "graphql")]
         {
-            use futures::FutureExt;
-
             info!("starting GraphQL");
 
             // This server should never exit. If it does, report an
@@ -206,11 +204,8 @@ async fn run() -> Result<()> {
                 &cfg.logic,
                 drv_tbl.clone(),
                 tx_clnt_req.clone(),
-            )
-            .instrument(info_span!("gql"))
-            .then(|_| async {
-                Err(Error::OperationError("graphql server exited".to_owned()))
-            });
+            )?
+            .instrument(info_span!("gql"));
 
             tasks.push(wrap_task(tokio::spawn(f)));
         }

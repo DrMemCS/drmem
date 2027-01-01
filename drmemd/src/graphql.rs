@@ -19,9 +19,9 @@ use drmem_api::{
 };
 use futures::Future;
 use libmdns::Responder;
-use std::{sync::Arc, time::Duration};
+use std::{convert::Infallible, sync::Arc, time::Duration};
 use tower_http::{compression::CompressionLayer, cors::CorsLayer};
-use tracing::{debug, error, info, info_span, instrument, warn, Instrument};
+use tracing::{debug, info, info_span, instrument, warn, Instrument};
 
 pub mod config;
 
@@ -1222,6 +1222,13 @@ fn build_mdns_payload(
         payload.push(format!("pref-addr={}:{}", &host, cfg.pref_port))
     }
 
+    if let Some(entry) = payload.iter().find(|entry| entry.len() > 255) {
+        return Err(drmem_api::Error::ConfigError(format!(
+            "mDNS TXT record is too long: {} bytes",
+            entry.len()
+        )));
+    }
+
     Ok(payload)
 }
 
@@ -1230,46 +1237,41 @@ pub fn server<R: Reporter + Clone>(
     db_logic: &[Logic],
     db: crate::driver::DriverDb<R>,
     cchan: client::RequestChan,
-) -> impl Future<Output = ()> {
-    let (resp, task) = Responder::with_default_handle().unwrap();
+) -> drmem_api::Result<impl Future<Output = drmem_api::Result<Infallible>> + Send>
+{
+    let (resp, task) = Responder::with_default_handle().map_err(|e| {
+        drmem_api::Error::OperationError(format!(
+            "couldn't initialize mDNS responder: {e}"
+        ))
+    })?;
     let logic_blocks: Vec<Arc<LogicBlock<R>>> =
         db_logic.iter().map(logic_to_gql).collect();
     let http_task =
         build_server(cfg.addr, cfg.security.clone(), db, cchan, logic_blocks);
+    let payload = build_mdns_payload(cfg)?;
+    let service = resp.register(
+        "_drmem._tcp".into(),
+        &cfg.name,
+        cfg.addr.port(),
+        &payload.iter().map(String::as_str).collect::<Vec<&str>>(),
+    );
 
-    match build_mdns_payload(cfg) {
-        Ok(payload) => {
-            // Register DrMem's mDNS entry. In the properties field,
-            // inform the client with which paths to use for each
-            // GraphQL query type.
+    let jh = tokio::spawn(async move {
+        task.instrument(info_span!("MDNS")).await;
+        drop(service)
+    });
+    std::mem::drop(jh);
 
-            let service = resp.register(
-                "_drmem._tcp".into(),
-                &cfg.name,
-                cfg.addr.port(),
-                &payload.iter().map(String::as_str).collect::<Vec<&str>>(),
-            );
-
-            // Make mDNS run in the background.
-
-            let jh = tokio::spawn(async move {
-                task.instrument(info_span!("MDNS")).await;
-                drop(service)
-            });
-
-            std::mem::drop(jh);
-
-            async move {
-                if let Err(e) = http_task.await {
-                    error!("HTTP server error: {}", e);
-                }
-            }
-            .instrument(info_span!("HTTP"))
+    Ok(async move {
+        match http_task.instrument(info_span!("HTTP")).await {
+            Ok(()) => Err(drmem_api::Error::OperationError(
+                "HTTP server exited".to_owned(),
+            )),
+            Err(e) => Err(drmem_api::Error::OperationError(format!(
+                "HTTP server error: {e}"
+            ))),
         }
-        Err(e) => {
-            panic!("GraphQL config error : {e}")
-        }
-    }
+    })
 }
 
 #[cfg(test)]
@@ -1340,6 +1342,44 @@ TBj0/VLZjmmx6BEP3ojY+x1J96relc8geMJgEtslQIxq/H5COEBkEveegeGTLg==
 		"CA:42:DD:41:74:5F:D0:B8:1E:B9:02:36:2C:F9:D8:BF:71:9D:A1:BD:1B:1E:FC:94:6F:5B:4C:99:F4:2C:1B:9E"
 	    )
 	);
+    }
+
+    #[test]
+    fn test_mdns_payload_rejects_long_record() {
+        let cfg = super::config::Config {
+            location: "x".repeat(256).into(),
+            ..Default::default()
+        };
+
+        assert_eq!(
+            super::build_mdns_payload(&cfg),
+            Err(drmem_api::Error::ConfigError(
+                "mDNS TXT record is too long: 265 bytes".into()
+            ))
+        );
+    }
+
+    #[test]
+    fn test_mdns_payload_reports_certificate_error() {
+        let cfg = super::config::Config {
+            security: Some(super::config::Security {
+                clients: Vec::new().into(),
+                cert_file: std::path::Path::new(
+                    "/path/that/does/not/exist/cert.pem",
+                )
+                .into(),
+                key_file: std::path::Path::new(
+                    "/path/that/does/not/exist/key.pem",
+                )
+                .into(),
+            }),
+            ..Default::default()
+        };
+
+        assert!(matches!(
+            super::build_mdns_payload(&cfg),
+            Err(drmem_api::Error::ConfigError(_))
+        ));
     }
 
     #[test]
