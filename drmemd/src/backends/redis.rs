@@ -1063,12 +1063,7 @@ impl Store for RedisStore {
                     }
                 }
             }
-            Err(e) => {
-                error!("couldn't make a connection : {}", e);
-
-                Ok(Box::pin(tokio_stream::empty())
-                    as device::DataStream<device::Reading>)
-            }
+            Err(e) => Err(e),
         }
     }
 }

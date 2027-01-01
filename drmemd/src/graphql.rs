@@ -770,6 +770,14 @@ impl From<&device::Reading> for Reading {
 
 struct SubscriptionRoot<R: Reporter>(std::marker::PhantomData<R>);
 
+fn monitor_error(e: drmem_api::Error) -> Error {
+    match e {
+        drmem_api::Error::NotFound => Error::new("device not found"),
+        drmem_api::Error::InvArgument(msg) => Error::new(msg),
+        e => Error::new(format!("error monitoring device: {e}")),
+    }
+}
+
 impl<R: Reporter> SubscriptionRoot<R> {
     fn xlat(name: String) -> impl Fn(device::Reading) -> Result<Reading> {
         move |e: device::Reading| {
@@ -823,12 +831,9 @@ impl<R: Reporter> SubscriptionRoot<R> {
         debug!("creating monitor for '{}'", &name);
 
         let rx =
-            db.1.monitor_device(name, start, end).await.map_err(
-                |e| match e {
-                    drmem_api::Error::InvArgument(msg) => Error::new(msg),
-                    _ => Error::new("device not found"),
-                },
-            )?;
+            db.1.monitor_device(name, start, end)
+                .await
+                .map_err(monitor_error)?;
 
         debug!("returning monitor");
 
@@ -1406,6 +1411,35 @@ TBj0/VLZjmmx6BEP3ojY+x1J96relc8geMJgEtslQIxq/H5COEBkEveegeGTLg==
         );
 
         assert_eq!(info.history.total_points, u32::MAX as u64 + 1);
+    }
+
+    #[test]
+    fn test_monitor_error_mapping() {
+        assert_eq!(
+            super::monitor_error(drmem_api::Error::NotFound).message,
+            "device not found"
+        );
+        assert_eq!(
+            super::monitor_error(drmem_api::Error::InvArgument(
+                "invalid range".into()
+            ))
+            .message,
+            "invalid range"
+        );
+        assert_eq!(
+            super::monitor_error(drmem_api::Error::BackendError(
+                "connection refused".into()
+            ))
+            .message,
+            "error monitoring device: backend error: connection refused"
+        );
+        assert_eq!(
+            super::monitor_error(drmem_api::Error::MissingPeer(
+                "request channel is closed".into()
+            ))
+            .message,
+            "error monitoring device: request channel is closed is missing peer"
+        );
     }
 
     #[tokio::test]
