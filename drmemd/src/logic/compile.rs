@@ -82,6 +82,7 @@ use drmem_api::device::ColorType;
 use drmem_api::{device, Error, Result};
 use lrlex::lrlex_mod;
 use lrpar::lrpar_mod;
+use std::borrow::Cow;
 use std::fmt;
 use tracing::{error, warn};
 
@@ -626,47 +627,88 @@ pub fn eval(
     time: &tod::Info,
     solar: Option<&solar::Info>,
 ) -> Option<device::Value> {
+    eval_ref(e, inp, time, solar).map(Cow::into_owned)
+}
+
+fn eval_ref<'a>(
+    e: &'a Expr,
+    inp: &'a [Option<device::Value>],
+    time: &tod::Info,
+    solar: Option<&solar::Info>,
+) -> Option<Cow<'a, device::Value>> {
     match e {
         Expr::Nothing => None,
 
-        // Optimization: Clone the literal stored in the AST
-        Expr::Lit(v) => Some(v.clone()),
-
-        // Optimization: Clone the value from the input buffer
+        Expr::Lit(v) => Some(Cow::Borrowed(v)),
         Expr::Var(n) => eval_as_var(*n, inp),
 
-        // Time/Solar fields generate new values
-        Expr::TimeVal(Zone::Utc, field) => Some(field.project(&time.0)),
-        Expr::TimeVal(Zone::Local, field) => Some(field.project(&time.1)),
-        Expr::SolarVal(field) => solar.map(|v| field.project(v)),
-
-        Expr::Not(e) => eval_as_not_expr(e, inp, time, solar),
-        Expr::Or(a, b) => eval_as_or_expr(a, b, inp, time, solar),
-        Expr::And(a, b) => eval_as_and_expr(a, b, inp, time, solar),
-        Expr::Eq(a, b) => eval_as_eq_expr(a, b, inp, time, solar),
-        Expr::Lt(a, b) => eval_as_lt_expr(a, b, inp, time, solar),
-        Expr::LtEq(a, b) => eval_as_lteq_expr(a, b, inp, time, solar),
-        Expr::Add(a, b) => eval_as_add_expr(a, b, inp, time, solar),
-        Expr::Sub(a, b) => eval_as_sub_expr(a, b, inp, time, solar),
-        Expr::Mul(a, b) => eval_as_mul_expr(a, b, inp, time, solar),
-        Expr::Div(a, b) => eval_as_div_expr(a, b, inp, time, solar),
-        Expr::Rem(a, b) => eval_as_rem_expr(a, b, inp, time, solar),
-        Expr::WithAlpha(a, b) => {
-            eval_as_with_alpha_expr(a, b, inp, time, solar)
+        Expr::TimeVal(Zone::Utc, field) => {
+            Some(Cow::Owned(field.project(&time.0)))
         }
-        Expr::Brightness(e) => eval_as_brightness_expr(e, inp, time, solar),
-        Expr::Coalesce(exprs) => eval_as_coalesce_expr(exprs, inp, time, solar),
-        Expr::Blend(exprs) => eval_as_blend_expr(exprs, inp, time, solar),
-        Expr::If(a, b, c) => eval_as_if_expr(a, b, c, inp, time, solar),
+        Expr::TimeVal(Zone::Local, field) => {
+            Some(Cow::Owned(field.project(&time.1)))
+        }
+        Expr::SolarVal(field) => solar.map(|v| Cow::Owned(field.project(v))),
+
+        Expr::Not(e) => eval_as_not_expr(e, inp, time, solar).map(Cow::Owned),
+        Expr::Or(a, b) => {
+            eval_as_or_expr(a, b, inp, time, solar).map(Cow::Owned)
+        }
+        Expr::And(a, b) => {
+            eval_as_and_expr(a, b, inp, time, solar).map(Cow::Owned)
+        }
+        Expr::Eq(a, b) => {
+            eval_binary(BinaryOp::Eq, a, b, inp, time, solar).map(Cow::Owned)
+        }
+        Expr::Lt(a, b) => {
+            eval_binary(BinaryOp::Lt, a, b, inp, time, solar).map(Cow::Owned)
+        }
+        Expr::LtEq(a, b) => {
+            eval_binary(BinaryOp::LtEq, a, b, inp, time, solar).map(Cow::Owned)
+        }
+        Expr::Add(a, b) => {
+            eval_binary(BinaryOp::Add, a, b, inp, time, solar).map(Cow::Owned)
+        }
+        Expr::Sub(a, b) => {
+            eval_binary(BinaryOp::Subtract, a, b, inp, time, solar)
+                .map(Cow::Owned)
+        }
+        Expr::Mul(a, b) => {
+            eval_binary(BinaryOp::Multiply, a, b, inp, time, solar)
+                .map(Cow::Owned)
+        }
+        Expr::Div(a, b) => {
+            eval_binary(BinaryOp::Divide, a, b, inp, time, solar)
+                .map(Cow::Owned)
+        }
+        Expr::Rem(a, b) => {
+            eval_binary(BinaryOp::Remainder, a, b, inp, time, solar)
+                .map(Cow::Owned)
+        }
+        Expr::WithAlpha(a, b) => {
+            eval_as_with_alpha_expr(a, b, inp, time, solar).map(Cow::Owned)
+        }
+        Expr::Brightness(e) => {
+            eval_as_brightness_expr(e, inp, time, solar).map(Cow::Owned)
+        }
+        Expr::Coalesce(exprs) => {
+            eval_as_coalesce_expr(exprs, inp, time, solar).map(Cow::Owned)
+        }
+        Expr::Blend(exprs) => {
+            eval_as_blend_expr(exprs, inp, time, solar).map(Cow::Owned)
+        }
+        Expr::If(a, b, c) => {
+            eval_as_if_expr(a, b, c, inp, time, solar).map(Cow::Owned)
+        }
     }
 }
 
 #[inline(never)]
-fn eval_as_var(
+fn eval_as_var<'a>(
     idx: usize,
-    inp: &[Option<device::Value>],
-) -> Option<device::Value> {
-    inp[idx].as_ref().cloned()
+    inp: &'a [Option<device::Value>],
+) -> Option<Cow<'a, device::Value>> {
+    inp[idx].as_ref().map(Cow::Borrowed)
 }
 
 #[inline(never)]
@@ -772,84 +814,34 @@ fn eval_as_and_expr(
     }
 }
 
-#[inline(never)]
-fn eval_as_eq_expr(
-    a: &Expr,
-    b: &Expr,
-    inp: &[Option<device::Value>],
-    time: &tod::Info,
-    solar: Option<&solar::Info>,
-) -> Option<device::Value> {
-    let val_a = eval(a, inp, time, solar)?;
-    let val_b = eval(b, inp, time, solar)?;
-
-    let result = match (&val_a, &val_b) {
-        (device::Value::Bool(a), device::Value::Bool(b)) => a == b,
-        (device::Value::Int(a), device::Value::Int(b)) => a == b,
-        (device::Value::Flt(a), device::Value::Flt(b)) => a == b,
-        (device::Value::Int(a), device::Value::Flt(b)) => *a as f64 == *b,
-        (device::Value::Flt(a), device::Value::Int(b)) => *a == *b as f64,
-        (device::Value::Str(a), device::Value::Str(b)) => a == b,
-        (a, b) => {
-            error!("cannot compare {} and {} for equality", &a, &b);
-            return None;
-        }
-    };
-    Some(device::Value::Bool(result))
+enum Numeric {
+    Int(i32),
+    Flt(f64),
 }
 
-#[inline(never)]
-fn eval_as_lt_expr(
-    a: &Expr,
-    b: &Expr,
-    inp: &[Option<device::Value>],
-    time: &tod::Info,
-    solar: Option<&solar::Info>,
-) -> Option<device::Value> {
-    let val_a = eval(a, inp, time, solar)?;
-    let val_b = eval(b, inp, time, solar)?;
-
-    let result = match (&val_a, &val_b) {
-        (device::Value::Int(a), device::Value::Int(b)) => a < b,
-        (device::Value::Flt(a), device::Value::Flt(b)) => a < b,
-        (device::Value::Int(a), device::Value::Flt(b)) => (*a as f64) < *b,
-        (device::Value::Flt(a), device::Value::Int(b)) => *a < *b as f64,
-        (device::Value::Str(a), device::Value::Str(b)) => a < b,
-        (a, b) => {
-            error!("cannot compare {} and {} for order", &a, &b);
-            return None;
+impl Numeric {
+    fn promote(value: &device::Value) -> Option<Self> {
+        match value {
+            device::Value::Bool(value) => Some(Self::Int(*value as i32)),
+            device::Value::Int(value) => Some(Self::Int(*value)),
+            device::Value::Flt(value) => Some(Self::Flt(*value)),
+            _ => None,
         }
-    };
-    Some(device::Value::Bool(result))
-}
+    }
 
-#[inline(never)]
-fn eval_as_lteq_expr(
-    a: &Expr,
-    b: &Expr,
-    inp: &[Option<device::Value>],
-    time: &tod::Info,
-    solar: Option<&solar::Info>,
-) -> Option<device::Value> {
-    let val_a = eval(a, inp, time, solar)?;
-    let val_b = eval(b, inp, time, solar)?;
-
-    let result = match (&val_a, &val_b) {
-        (device::Value::Int(a), device::Value::Int(b)) => a <= b,
-        (device::Value::Flt(a), device::Value::Flt(b)) => a <= b,
-        (device::Value::Int(a), device::Value::Flt(b)) => (*a as f64) <= *b,
-        (device::Value::Flt(a), device::Value::Int(b)) => *a <= *b as f64,
-        (device::Value::Str(a), device::Value::Str(b)) => a <= b,
-        (a, b) => {
-            error!("cannot compare {} and {} for order", &a, &b);
-            return None;
+    fn as_flt(self) -> f64 {
+        match self {
+            Self::Int(value) => value as f64,
+            Self::Flt(value) => value,
         }
-    };
-    Some(device::Value::Bool(result))
+    }
 }
 
 #[derive(Clone, Copy)]
-enum IntOperation {
+enum BinaryOp {
+    Eq,
+    Lt,
+    LtEq,
     Add,
     Subtract,
     Multiply,
@@ -857,9 +849,11 @@ enum IntOperation {
     Remainder,
 }
 
-impl fmt::Display for IntOperation {
+impl fmt::Display for BinaryOp {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
         f.write_str(match self {
+            Self::Eq => "compare for equality",
+            Self::Lt | Self::LtEq => "compare for order",
             Self::Add => "add",
             Self::Subtract => "subtract",
             Self::Multiply => "multiply",
@@ -869,232 +863,126 @@ impl fmt::Display for IntOperation {
     }
 }
 
-fn checked_int_result<F>(
-    a: i32,
-    b: i32,
-    operation: IntOperation,
-    checked: F,
-) -> Option<device::Value>
-where
-    F: FnOnce(i32, i32) -> Option<i32>,
-{
-    checked(a, b).map(device::Value::Int).or_else(|| {
-        error!("integer overflow: cannot {operation} {a} and {b}");
+impl BinaryOp {
+    fn checked_int<F>(
+        self,
+        a: i32,
+        b: i32,
+        operation: F,
+    ) -> Option<device::Value>
+    where
+        F: FnOnce(i32, i32) -> Option<i32>,
+    {
+        operation(a, b).map(device::Value::Int).or_else(|| {
+            error!("integer overflow: cannot {self} {a} and {b}");
+            None
+        })
+    }
+
+    fn eval_int(self, a: i32, b: i32) -> Option<device::Value> {
+        use BinaryOp::*;
+
+        match self {
+            Eq => Some(device::Value::Bool(a == b)),
+            Lt => Some(device::Value::Bool(a < b)),
+            LtEq => Some(device::Value::Bool(a <= b)),
+            Add => self.checked_int(a, b, i32::checked_add),
+            Subtract => self.checked_int(a, b, i32::checked_sub),
+            Multiply => self.checked_int(a, b, i32::checked_mul),
+            Divide if b != 0 => self.checked_int(a, b, i32::checked_div),
+            Remainder if b > 0 => self.checked_int(a, b, i32::checked_rem),
+            _ => self.invalid(&a, &b),
+        }
+    }
+
+    fn eval_flt(self, a: f64, b: f64) -> Option<device::Value> {
+        use BinaryOp::*;
+
+        Some(device::Value::Bool(match self {
+            Eq => a == b,
+            Lt => a < b,
+            LtEq => a <= b,
+            Add => return Some(device::Value::Flt(a + b)),
+            Subtract => return Some(device::Value::Flt(a - b)),
+            Multiply => return Some(device::Value::Flt(a * b)),
+            Divide if b != 0.0 => return Some(device::Value::Flt(a / b)),
+            Remainder if b > 0.0 => return Some(device::Value::Flt(a % b)),
+            _ => return self.invalid(&a, &b),
+        }))
+    }
+
+    fn eval_str(self, a: &str, b: &str) -> Option<device::Value> {
+        use BinaryOp::*;
+
+        Some(device::Value::Bool(match self {
+            Eq => a == b,
+            Lt => a < b,
+            LtEq => a <= b,
+            _ => return self.invalid(&a, &b),
+        }))
+    }
+
+    fn invalid<T: fmt::Display, U: fmt::Display>(
+        self,
+        a: &T,
+        b: &U,
+    ) -> Option<device::Value> {
+        match self {
+            Self::Eq => error!("cannot compare {} and {} for equality", a, b),
+            Self::Lt | Self::LtEq => {
+                error!("cannot compare {} and {} for order", a, b)
+            }
+            Self::Add => {
+                error!("cannot add {} and {} types together", a, b)
+            }
+            Self::Subtract => {
+                error!("cannot subtract {} and {} types together", a, b)
+            }
+            Self::Multiply => {
+                error!("cannot multiply {} and {} types together", a, b)
+            }
+            Self::Divide => error!("cannot divide {} by {}", a, b),
+            Self::Remainder => {
+                error!("cannot compute remainder of {} from {}", b, a)
+            }
+        }
         None
-    })
-}
-
-#[inline(never)]
-fn eval_as_add_expr(
-    a: &Expr,
-    b: &Expr,
-    inp: &[Option<device::Value>],
-    time: &tod::Info,
-    solar: Option<&solar::Info>,
-) -> Option<device::Value> {
-    let val_a = eval(a, inp, time, solar)?;
-    let val_b = eval(b, inp, time, solar)?;
-
-    match (&val_a, &val_b) {
-        (device::Value::Int(a), device::Value::Int(b)) => {
-            checked_int_result(*a, *b, IntOperation::Add, i32::checked_add)
-        }
-        (device::Value::Bool(a), device::Value::Int(b)) => checked_int_result(
-            *a as i32,
-            *b,
-            IntOperation::Add,
-            i32::checked_add,
-        ),
-        (device::Value::Int(a), device::Value::Bool(b)) => checked_int_result(
-            *a,
-            *b as i32,
-            IntOperation::Add,
-            i32::checked_add,
-        ),
-        (device::Value::Flt(a), device::Value::Flt(b)) => {
-            Some(device::Value::Flt(a + b))
-        }
-        (device::Value::Bool(a), device::Value::Flt(b)) => {
-            Some(device::Value::Flt(*a as u8 as f64 + b))
-        }
-        (device::Value::Flt(a), device::Value::Bool(b)) => {
-            Some(device::Value::Flt(a + *b as u8 as f64))
-        }
-        (device::Value::Int(a), device::Value::Flt(b)) => {
-            Some(device::Value::Flt(*a as f64 + b))
-        }
-        (device::Value::Flt(a), device::Value::Int(b)) => {
-            Some(device::Value::Flt(a + *b as f64))
-        }
-        (a, b) => {
-            error!("cannot add {} and {} types together", &a, &b);
-            None
-        }
     }
 }
 
 #[inline(never)]
-fn eval_as_sub_expr(
+fn eval_binary(
+    operation: BinaryOp,
     a: &Expr,
     b: &Expr,
     inp: &[Option<device::Value>],
     time: &tod::Info,
     solar: Option<&solar::Info>,
 ) -> Option<device::Value> {
-    let val_a = eval(a, inp, time, solar)?;
-    let val_b = eval(b, inp, time, solar)?;
+    let val_a = eval_ref(a, inp, time, solar)?;
+    let val_b = eval_ref(b, inp, time, solar)?;
 
-    match (&val_a, &val_b) {
-        (device::Value::Int(a), device::Value::Int(b)) => {
-            checked_int_result(*a, *b, IntOperation::Subtract, i32::checked_sub)
-        }
-        (device::Value::Bool(a), device::Value::Int(b)) => checked_int_result(
-            *a as i32,
-            *b,
-            IntOperation::Subtract,
-            i32::checked_sub,
-        ),
-        (device::Value::Int(a), device::Value::Bool(b)) => checked_int_result(
-            *a,
-            *b as i32,
-            IntOperation::Subtract,
-            i32::checked_sub,
-        ),
-        (device::Value::Flt(a), device::Value::Flt(b)) => {
-            Some(device::Value::Flt(a - b))
-        }
-        (device::Value::Bool(a), device::Value::Flt(b)) => {
-            Some(device::Value::Flt(*a as u8 as f64 - b))
-        }
-        (device::Value::Flt(a), device::Value::Bool(b)) => {
-            Some(device::Value::Flt(a - *b as u8 as f64))
-        }
-        (device::Value::Int(a), device::Value::Flt(b)) => {
-            Some(device::Value::Flt(*a as f64 - b))
-        }
-        (device::Value::Flt(a), device::Value::Int(b)) => {
-            Some(device::Value::Flt(a - *b as f64))
-        }
-        (a, b) => {
-            error!("cannot subtract {} and {} types together", &a, &b);
-            None
-        }
+    if matches!(operation, BinaryOp::Lt | BinaryOp::LtEq)
+        && matches!(val_a.as_ref(), device::Value::Bool(_))
+    {
+        return operation.invalid(val_a.as_ref(), val_b.as_ref());
     }
-}
 
-#[inline(never)]
-fn eval_as_mul_expr(
-    a: &Expr,
-    b: &Expr,
-    inp: &[Option<device::Value>],
-    time: &tod::Info,
-    solar: Option<&solar::Info>,
-) -> Option<device::Value> {
-    let val_a = eval(a, inp, time, solar)?;
-    let val_b = eval(b, inp, time, solar)?;
-
-    match (&val_a, &val_b) {
-        (device::Value::Int(a), device::Value::Int(b)) => {
-            checked_int_result(*a, *b, IntOperation::Multiply, i32::checked_mul)
-        }
-        (device::Value::Bool(a), device::Value::Int(b)) => checked_int_result(
-            *a as i32,
-            *b,
-            IntOperation::Multiply,
-            i32::checked_mul,
-        ),
-        (device::Value::Int(a), device::Value::Bool(b)) => checked_int_result(
-            *a,
-            *b as i32,
-            IntOperation::Multiply,
-            i32::checked_mul,
-        ),
-        (device::Value::Flt(a), device::Value::Flt(b)) => {
-            Some(device::Value::Flt(a * b))
-        }
-        (device::Value::Bool(a), device::Value::Flt(b)) => {
-            Some(device::Value::Flt(*a as u8 as f64 * b))
-        }
-        (device::Value::Flt(a), device::Value::Bool(b)) => {
-            Some(device::Value::Flt(a * *b as u8 as f64))
-        }
-        (device::Value::Int(a), device::Value::Flt(b)) => {
-            Some(device::Value::Flt(*a as f64 * b))
-        }
-        (device::Value::Flt(a), device::Value::Int(b)) => {
-            Some(device::Value::Flt(a * *b as f64))
-        }
-        (a, b) => {
-            error!("cannot multiply {} and {} types together", &a, &b);
-            None
-        }
+    if let (device::Value::Str(a), device::Value::Str(b)) =
+        (val_a.as_ref(), val_b.as_ref())
+    {
+        return operation.eval_str(a, b);
     }
-}
 
-#[inline(never)]
-fn eval_as_div_expr(
-    a: &Expr,
-    b: &Expr,
-    inp: &[Option<device::Value>],
-    time: &tod::Info,
-    solar: Option<&solar::Info>,
-) -> Option<device::Value> {
-    let val_a = eval(a, inp, time, solar)?;
-    let val_b = eval(b, inp, time, solar)?;
-
-    match (&val_a, &val_b) {
-        (device::Value::Int(a), device::Value::Int(b)) if *b != 0 => {
-            checked_int_result(*a, *b, IntOperation::Divide, i32::checked_div)
+    match (
+        Numeric::promote(val_a.as_ref()),
+        Numeric::promote(val_b.as_ref()),
+    ) {
+        (Some(Numeric::Int(a)), Some(Numeric::Int(b))) => {
+            operation.eval_int(a, b)
         }
-        (device::Value::Flt(a), device::Value::Flt(b)) if *b != 0.0 => {
-            Some(device::Value::Flt(a / b))
-        }
-        (device::Value::Int(a), device::Value::Flt(b)) if *b != 0.0 => {
-            Some(device::Value::Flt(*a as f64 / b))
-        }
-        (device::Value::Flt(a), device::Value::Int(b)) if *b != 0 => {
-            Some(device::Value::Flt(a / *b as f64))
-        }
-        (a, b) => {
-            error!("cannot divide {} by {}", &a, &b);
-            None
-        }
-    }
-}
-
-#[inline(never)]
-fn eval_as_rem_expr(
-    a: &Expr,
-    b: &Expr,
-    inp: &[Option<device::Value>],
-    time: &tod::Info,
-    solar: Option<&solar::Info>,
-) -> Option<device::Value> {
-    let val_a = eval(a, inp, time, solar)?;
-    let val_b = eval(b, inp, time, solar)?;
-
-    match (&val_a, &val_b) {
-        (device::Value::Int(a), device::Value::Int(b)) if *b > 0 => {
-            checked_int_result(
-                *a,
-                *b,
-                IntOperation::Remainder,
-                i32::checked_rem,
-            )
-        }
-        (device::Value::Flt(a), device::Value::Flt(b)) if *b > 0.0 => {
-            Some(device::Value::Flt(a % b))
-        }
-        (device::Value::Int(a), device::Value::Flt(b)) if *b > 0.0 => {
-            Some(device::Value::Flt(*a as f64 % b))
-        }
-        (device::Value::Flt(a), device::Value::Int(b)) if *b > 0 => {
-            Some(device::Value::Flt(a % *b as f64))
-        }
-        (a, b) => {
-            error!("cannot compute remainder of {} from {}", &b, &a);
-            None
-        }
+        (Some(a), Some(b)) => operation.eval_flt(a.as_flt(), b.as_flt()),
+        _ => operation.invalid(val_a.as_ref(), val_b.as_ref()),
     }
 }
 
@@ -2401,7 +2289,7 @@ mod tests {
             (
                 Expr::Eq(Box::new(Expr::Lit(ONE)), Box::new(Expr::Lit(FALSE))),
                 [None, None],
-                None,
+                Some(FALSE),
             ),
             (
                 Expr::Eq(
@@ -2463,7 +2351,7 @@ mod tests {
             (
                 Expr::Lt(Box::new(Expr::Lit(ONE)), Box::new(Expr::Lit(FALSE))),
                 [None, None],
-                None,
+                Some(FALSE),
             ),
             (
                 Expr::Lt(Box::new(Expr::Lit(ONE)), Box::new(Expr::Lit(FP_ONE))),
@@ -2543,7 +2431,7 @@ mod tests {
                     Box::new(Expr::Lit(FALSE)),
                 ),
                 [None, None],
-                None,
+                Some(FALSE),
             ),
             (
                 Expr::LtEq(
@@ -2939,7 +2827,7 @@ mod tests {
                 &time,
                 None
             ),
-            None
+            Some(device::Value::Int(1))
         );
         assert_eq!(
             eval(
@@ -2975,7 +2863,7 @@ mod tests {
                 &time,
                 None
             ),
-            None
+            Some(device::Value::Flt(1.0))
         );
         assert_eq!(
             eval(
@@ -3089,7 +2977,7 @@ mod tests {
                 &time,
                 None
             ),
-            None
+            Some(device::Value::Int(0))
         );
         assert_eq!(
             eval(
@@ -3125,7 +3013,7 @@ mod tests {
                 &time,
                 None
             ),
-            None
+            Some(device::Value::Flt(0.0))
         );
         assert_eq!(
             eval(
