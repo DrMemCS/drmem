@@ -2,7 +2,7 @@
 
 use drmem_api::{driver::RequestChan, Error, Result};
 use futures::future;
-use std::{convert::Infallible, sync::Arc};
+use std::{convert::Infallible, process::ExitCode, sync::Arc};
 use tokio::{sync::Barrier, task::JoinHandle};
 use tracing::{error, info, info_span, warn, Instrument};
 
@@ -25,10 +25,10 @@ mod graphql;
 // returns `None` if the program should exit (because a command line
 // option asked for a "usage" message, for instance.)
 
-async fn init_app() -> Option<config::Config> {
+async fn init_app() -> Result<Option<config::Config>> {
     // If a configuration is returned, set up the logger.
 
-    if let Some(cfg) = config::get().await {
+    if let Some(cfg) = config::get().await? {
         // Initialize the log system. The max log level is determined
         // by the user (either through the config file or the command
         // line.)
@@ -40,9 +40,9 @@ async fn init_app() -> Option<config::Config> {
 
         tracing::subscriber::set_global_default(subscriber)
             .expect("Unable to set global default subscriber");
-        Some(cfg)
+        Ok(Some(cfg))
     } else {
-        None
+        Ok(None)
     }
 }
 
@@ -74,7 +74,7 @@ async fn wrap_task(
 // health.
 
 async fn run() -> Result<()> {
-    if let Some(cfg) = init_app().await {
+    if let Some(cfg) = init_app().await? {
         let drv_tbl = driver::DriverDb::<
             <backends::Instance as backends::Store>::Reporter,
         >::create();
@@ -194,8 +194,6 @@ async fn run() -> Result<()> {
 
         #[cfg(feature = "graphql")]
         {
-            use futures::FutureExt;
-
             info!("starting GraphQL");
 
             // This server should never exit. If it does, report an
@@ -206,27 +204,32 @@ async fn run() -> Result<()> {
                 &cfg.logic,
                 drv_tbl.clone(),
                 tx_clnt_req.clone(),
-            )
-            .instrument(info_span!("gql"))
-            .then(|_| async {
-                Err(Error::OperationError("graphql server exited".to_owned()))
-            });
+            )?
+            .instrument(info_span!("gql"));
 
             tasks.push(wrap_task(tokio::spawn(f)));
         }
 
-        // Now run all the tasks.
+        // Now run all the tasks. None of them should ever finish so,
+        // as soon as one does (or panics), stop and shut down the
+        // whole process instead of limping along without it.
 
-        let _ = future::join_all(tasks).await;
+        let result = future::try_join_all(tasks).await;
 
-        warn!("shutting down")
+        warn!("shutting down");
+        result.map(|_| ())
+    } else {
+        Ok(())
     }
-    Ok(())
 }
 
 #[tokio::main]
-async fn main() {
-    if let Err(e) = run().await {
-        eprintln!("ERROR: {e:?}")
+async fn main() -> ExitCode {
+    match run().await {
+        Ok(()) => ExitCode::SUCCESS,
+        Err(e) => {
+            eprintln!("ERROR: {e:?}");
+            ExitCode::FAILURE
+        }
     }
 }

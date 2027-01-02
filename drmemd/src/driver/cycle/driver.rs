@@ -74,8 +74,8 @@ impl Instance {
     // Updates the state based on new `enable`. Returns a 2-tuple
     // where the first element is a boolean which indicates whether
     // the interval timer should be reset. The second element is the
-    // value with to set the output. If `None`, the output remains
-    // unchanged.
+    // value with which to set the output. If `None`, the output
+    // remains unchanged.
 
     fn update_state(&mut self, val: bool) -> (bool, Option<Value>) {
         match self.state {
@@ -84,7 +84,7 @@ impl Instance {
                     self.state = CycleState::Cycling;
                     self.index = 0;
 
-                    let value = &self.enabled[self.index];
+                    let value = &self.enabled[0];
 
                     (
                         true,
@@ -136,14 +136,15 @@ impl<R: Reporter> driver::API<R> for Instance {
     }
 
     async fn run(&mut self, devices: &mut Self::HardwareType) -> Infallible {
-        let mut timer = time::interval(self.millis);
+        let mut timer =
+            time::interval_at(time::Instant::now() + self.millis, self.millis);
 
         if self.enabled_at_boot {
             self.state = CycleState::Cycling;
             devices.d_enable.report_update(true).await;
             devices
                 .d_output
-                .report_update(self.enabled[self.index].clone())
+                .report_update(self.enabled[0].clone())
                 .await;
         } else {
             devices.d_enable.report_update(false).await;
@@ -160,14 +161,14 @@ impl<R: Reporter> driver::API<R> for Instance {
 
                 _ = timer.tick() => {
 
-		    // If the timeout occurs, update the state and set
-		    // the output to the inactive value.
+		            // If the timeout occurs, update the state and set
+		            // the output to the inactive value.
 
-		    if let Some(v) = self.time_expired() {
-			debug!("state {:?} : timeout occurred -- output {}",
-			       &self.state, v);
-			devices.d_output.report_update(v).await;
-		    }
+        		    if let Some(v) = self.time_expired() {
+		            	debug!("state {:?} : timeout occurred -- output {}",
+			                &self.state, v);
+			            devices.d_output.report_update(v).await;
+		            }
                 }
 
                 // Always look for settings. We're pattern matching
@@ -180,18 +181,17 @@ impl<R: Reporter> driver::API<R> for Instance {
                     let (reset, out) = self.update_state(b);
 
                     if reset {
-			timer.reset()
+			            timer.reset()
                     }
 
                     reply.ok(b);
 
-                    debug!("state {:?} : new input -> {}",
-			   &self.state, b);
+                    debug!("state {:?} : new input -> {}", &self.state, b);
 
                     devices.d_enable.report_update(b).await;
 
                     if let Some(out) = out {
-			devices.d_output.report_update(out.clone()).await;
+            			devices.d_output.report_update(out.clone()).await;
                     }
                 }
             }

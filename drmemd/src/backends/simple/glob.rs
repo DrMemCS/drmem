@@ -202,5 +202,19 @@ mod test {
         assert_eq!(Pattern::create("a*bc*").matches("azbcbc"), true);
         assert_eq!(Pattern::create("a*bc*").matches("azbcbd"), true);
         assert_eq!(Pattern::create("a*bc").matches("azbcd"), false);
+
+        // Wildcards also match path separators.
+
+        assert_eq!(
+            Pattern::create("house:*:output").matches("house:lamp:output"),
+            true
+        );
+        assert_eq!(
+            Pattern::create("house:*:output")
+                .matches("house:floor:lamp:output"),
+            true
+        );
+        assert_eq!(Pattern::create("house:?").matches("house:a:b"), false);
+        assert_eq!(Pattern::create("house:?").matches("house:a"), true);
     }
 }

@@ -85,29 +85,30 @@ impl State {
             }
 
             client::Request::SetDevice(trans) => {
-                let fut = self
+                let result = self
                     .backend
-                    .set_device(trans.req.0.clone(), trans.req.1.clone());
+                    .set_device(&trans.req.0, trans.req.1.clone())
+                    .await;
 
-                trans.reply(fut.await)
+                trans.reply(result)
             }
 
             client::Request::GetSettingChan(trans) => {
-                let fut = self
+                let result = self
                     .backend
-                    .get_setting_chan(trans.req.0.clone(), trans.req.1);
+                    .get_setting_chan(&trans.req.0, trans.req.1)
+                    .await;
 
-                trans.reply(fut.await)
+                trans.reply(result)
             }
 
             client::Request::MonitorDevice(trans) => {
-                let fut = self.backend.monitor_device(
-                    trans.req.0.clone(),
-                    trans.req.1,
-                    trans.req.2,
-                );
+                let result = self
+                    .backend
+                    .monitor_device(&trans.req.0, trans.req.1, trans.req.2)
+                    .await;
 
-                trans.reply(fut.await)
+                trans.reply(result)
             }
         }
     }
@@ -126,17 +127,17 @@ impl State {
         loop {
             #[rustfmt::skip]
             tokio::select! {
-		Some(req) = rx_drv_req.recv() =>
+		        Some(req) = rx_drv_req.recv() =>
                     self
-		    .handle_driver_request(req)
-		    .instrument(info_span!("driver_req"))
-		    .await,
-		Some(req) = rx_clnt_req.recv() =>
+		                .handle_driver_request(req)
+		                .instrument(info_span!("driver_req"))
+		                .await,
+        		Some(req) = rx_clnt_req.recv() =>
                     self
-		    .handle_client_request(req)
-		    .instrument(info_span!("client_req"))
-		    .await,
-		else => break
+		                .handle_client_request(req)
+		                .instrument(info_span!("client_req"))
+		                .await,
+		        else => break
             }
         }
 

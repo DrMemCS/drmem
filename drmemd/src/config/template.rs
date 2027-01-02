@@ -101,7 +101,10 @@ impl<'a> Iterator for CrossIter<'a> {
 
             match initial {
                 Ok(vals) => self.current_values = vals,
-                Err(e) => return Some(Err(e)),
+                Err(e) => {
+                    self.active_iters.clear();
+                    return Some(Err(e));
+                }
             }
         } else {
             let mut advanced = false;
@@ -121,13 +124,17 @@ impl<'a> Iterator for CrossIter<'a> {
                                 self.current_values[i] = val;
                             }
                             Some(Err(e)) => return Some(Err(e)),
-                            None => return None,
+                            None => {
+                                self.active_iters.clear();
+                                return None;
+                            }
                         }
                     }
                 }
             }
 
             if !advanced {
+                self.active_iters.clear();
                 return None;
             }
         }
@@ -153,6 +160,8 @@ impl<'a> Iterator for CrossIter<'a> {
             ))
     }
 }
+
+impl std::iter::FusedIterator for CrossIter<'_> {}
 
 pub fn evaluate_expr<'a>(val: &'a Value) -> Result<VarIter<'a>, String> {
     match val {
@@ -504,14 +513,23 @@ mod tests {
 
     #[test]
     fn test_cross_empty_zip_is_error() {
-        let v = vars_arr("v = [{ x = [1, 2] }, { y = [] }]");
-        let res = bindings(&v);
+        let v = vars_arr("v = [{ x = [] }, { y = [1, 2] }]");
+        let mut iter = evaluate_expr(&v).unwrap();
+        let err = iter.next().unwrap().unwrap_err();
 
-        assert_eq!(
-            res[0].as_ref().unwrap_err(),
-            "Empty zip invalidates cross product"
-        );
-        assert_eq!(res.len(), 1);
+        assert_eq!(err, "Empty zip invalidates cross product");
+        assert!(iter.next().is_none());
+    }
+
+    #[test]
+    fn test_cross_is_fused_after_exhaustion() {
+        let v = vars_arr("v = [{ x = [1] }, { y = [2, 3] }]");
+        let mut iter = evaluate_expr(&v).unwrap();
+
+        assert!(iter.next().unwrap().is_ok());
+        assert!(iter.next().unwrap().is_ok());
+        assert!(iter.next().is_none());
+        assert!(iter.next().is_none());
     }
 
     #[test]

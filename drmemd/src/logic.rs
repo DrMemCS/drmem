@@ -1,6 +1,11 @@
 use drmem_api::{client, device, driver, Result};
 use futures::future::{join_all, pending};
-use std::{collections::HashMap, convert::Infallible, sync::Arc};
+use std::{
+    collections::{HashMap, HashSet},
+    convert::Infallible,
+    hash::Hash,
+    sync::Arc,
+};
 use tokio::{
     sync::{broadcast, oneshot, Barrier},
     task::JoinHandle,
@@ -92,6 +97,25 @@ pub struct Node {
     solar_ch: Option<broadcast::Receiver<solar::Info>>,
     def_exprs: Vec<compile::Program>,
     exprs: Vec<(compile::Program, Output)>,
+}
+
+fn ensure_unique<'a, T>(
+    values: impl IntoIterator<Item = &'a T>,
+    make_error: impl Fn(&T) -> drmem_api::Error,
+) -> Result<()>
+where
+    T: Eq + Hash + 'a,
+{
+    let mut values = values.into_iter();
+    let mut seen = HashSet::with_capacity(values.size_hint().0);
+
+    values.try_for_each(|value| {
+        if seen.insert(value) {
+            Ok(())
+        } else {
+            Err(make_error(value))
+        }
+    })
 }
 
 impl Node {
@@ -235,35 +259,16 @@ impl Node {
         // We add the devices in another set and make sure all are
         // unique.
 
-        {
-            use std::collections::HashSet;
-
-            let mut name_set: HashSet<&String> =
-                HashSet::with_capacity(cfg.inputs.len() + cfg.defs.len());
-            let mut dev_set: HashSet<&device::Name> =
-                HashSet::with_capacity(cfg.inputs.len());
-
-            for (ref k, ref v) in &cfg.inputs {
-                if !name_set.insert(k) {
-                    return Err(drmem_api::Error::ConfigError(format!(
-                        "name '{k}' is defined more than once in 'inputs'"
-                    )));
-                }
-                if !dev_set.insert(v) {
-                    return Err(drmem_api::Error::ConfigError(format!(
-                        "device '{v}' is defined more than once in 'inputs'"
-                    )));
-                }
-            }
-
-            for ref k in cfg.defs.keys() {
-                if !name_set.insert(k) {
-                    return Err(drmem_api::Error::ConfigError(format!(
-                        "'{k}' is defined in 'defs' and 'inputs' sections",
-                    )));
-                }
-            }
-        }
+        ensure_unique(cfg.inputs.keys().chain(cfg.defs.keys()), |name| {
+            drmem_api::Error::ConfigError(format!(
+                "'{name}' is defined in 'defs' and 'inputs' sections",
+            ))
+        })?;
+        ensure_unique(cfg.inputs.values(), |dev| {
+            drmem_api::Error::ConfigError(format!(
+                "device '{dev}' is defined more than once in 'inputs'"
+            ))
+        })?;
 
         // Validate the outputs.
         //
@@ -271,33 +276,22 @@ impl Node {
         // name is already in the set, we return an error. We add the
         // devices in another set and make sure all are unique.
 
-        {
-            use std::collections::HashSet;
-
-            if cfg.outputs.is_empty() {
-                return Err(drmem_api::Error::ConfigError(
-                    "configuration doesn't define any outputs".into(),
-                ));
-            }
-
-            let mut name_set: HashSet<&str> =
-                HashSet::with_capacity(cfg.outputs.len());
-            let mut dev_set: HashSet<&device::Name> =
-                HashSet::with_capacity(cfg.outputs.len());
-
-            for (ref k, ref v) in &cfg.outputs {
-                if !name_set.insert(k.as_str()) {
-                    return Err(drmem_api::Error::ConfigError(format!(
-                        "name '{k}' is defined more than once in 'outputs'",
-                    )));
-                }
-                if !dev_set.insert(v) {
-                    return Err(drmem_api::Error::ConfigError(format!(
-                        "device '{v}' is defined more than once in 'outputs'",
-                    )));
-                }
-            }
+        if cfg.outputs.is_empty() {
+            return Err(drmem_api::Error::ConfigError(
+                "configuration doesn't define any outputs".into(),
+            ));
         }
+
+        ensure_unique(cfg.outputs.keys(), |name| {
+            drmem_api::Error::ConfigError(format!(
+                "name '{name}' is defined more than once in 'outputs'",
+            ))
+        })?;
+        ensure_unique(cfg.outputs.values(), |dev| {
+            drmem_api::Error::ConfigError(format!(
+                "device '{dev}' is defined more than once in 'outputs'",
+            ))
+        })?;
 
         let (inputs, in_stream, def_exprs) =
             Node::setup_inputs(&c_req, &cfg.inputs, &cfg.defs).await?;
@@ -334,32 +328,7 @@ impl Node {
                 Err(e) => error!("{}", &e),
             })
             .collect();
-        let mut exprs = exprs?;
-
-        // Sort the expressions based on the index of the outputs.
-        // The output variables are in a hash map, so the vector is
-        // built in whatever order the map uses. This might not be the
-        // same order that the expressions are given. By sorting the
-        // expressions, we line them up so they can be zipped together
-        // later in this function.
-        //
-        // XXX: This should be refactored. The parser should return
-        // the output variable name instead of an index in the output
-        // environment. Then we should go through the expressions, in
-        // order, and add the target output to the output vector. This
-        // would have two benefits:
-        //
-        // 1) Even though multiple expressions send their results at
-        // roughly the same time, the actual settings would go out
-        // quickly in expression order.
-        //
-        // 2) If the user specified more output variables than
-        // expressions that use them, resources wouldn't be allocated
-        // for unused output devices.
-
-        exprs[..].sort_unstable_by(
-            |compile::Program(_, a), compile::Program(_, b)| a.cmp(b),
-        );
+        let exprs = exprs?;
 
         // Look at each expression and see if it needs the
         // time-of-day.
@@ -387,8 +356,52 @@ impl Node {
                 .map(|tf| tod::time_filter(BroadcastStream::new(c_time), tf)),
             solar_ch: if needs_solar { Some(c_solar) } else { None },
             def_exprs,
-            exprs: exprs.drain(..).zip(out_chans).collect(),
+            exprs: Node::bind_outputs(exprs, &outputs, out_chans)?,
         })
+    }
+
+    // Pairs each expression with the `Output` its target index
+    // refers to. An `Output` owns its setting channel and remembers
+    // the last value sent, so it can serve only one expression. If a
+    // second expression targets the same output, an error is
+    // returned. Outputs that no expression targets are unused.
+
+    fn bind_outputs(
+        exprs: Vec<compile::Program>,
+        outputs: &[String],
+        out_chans: Vec<Output>,
+    ) -> Result<Vec<(compile::Program, Output)>> {
+        let mut out_chans: Vec<Option<Output>> =
+            out_chans.into_iter().map(Some).collect();
+
+        let exprs = exprs
+            .into_iter()
+            .map(|prog| {
+                let idx = prog.1;
+
+                out_chans
+                    .get_mut(idx)
+                    .and_then(Option::take)
+                    .map(|out| (prog, out))
+                    .ok_or_else(|| {
+                        drmem_api::Error::ConfigError(format!(
+                            "output '{}' is the target of more than one \
+                             expression",
+                            outputs.get(idx).map_or("?", String::as_str)
+                        ))
+                    })
+            })
+            .collect::<Result<Vec<_>>>()?;
+
+        outputs
+            .iter()
+            .zip(&out_chans)
+            .filter(|(_, out)| out.is_some())
+            .for_each(|(name, _)| {
+                warn!("output '{}' isn't used by any expression", name)
+            });
+
+        Ok(exprs)
     }
 
     // Runs the node logic. This method should never return.
@@ -425,47 +438,47 @@ impl Node {
             };
 
             #[rustfmt::skip]
-	    tokio::select! {
-		biased;
+	        tokio::select! {
+		        biased;
 
-		// If we need the solar channel, wait for the next
-		// update.
+        		// If we need the solar channel, wait for the next
+		        // update.
 
-		v = wait_for_solar => {
-		    match v {
-			Ok(v) => solar = Some(v),
-			Err(broadcast::error::RecvError::Lagged(_)) => {
-			    warn!("not handling solar info fast enough");
-			    continue
-			}
-			Err(broadcast::error::RecvError::Closed) => {
-			    error!("solar info channel is closed");
-			    return Err(drmem_api::Error::OperationError(
-				"solar channel closed".into()
-			    ));
-			}
-		    }
-		}
+		        v = wait_for_solar => {
+		            match v {
+			            Ok(v) => solar = Some(v),
+			            Err(broadcast::error::RecvError::Lagged(_)) => {
+			                warn!("not handling solar info fast enough");
+			                continue;
+			            }
+			            Err(broadcast::error::RecvError::Closed) => {
+			                error!("solar info channel is closed");
+			                return Err(drmem_api::Error::OperationError(
+				                "solar channel closed".into()
+			                ));
+			            }
+		            }
+		        }
 
-		// If we need the time channel, wait for the next
-		// second.
+        		// If we need the time channel, wait for the next
+		        // second.
 
-		Some(v) = wait_for_time => {
-		    time = v;
-		}
+		        Some(v) = wait_for_time => {
+		            time = v;
+		        }
 
-		// Wait for the next reading to arrive. All the
-		// incoming streams have been combined into one and
-		// the returned value is a pair consisting of an index
-		// and the actual reading.
+        		// Wait for the next reading to arrive. All the
+		        // incoming streams have been combined into one and
+        		// the returned value is a pair consisting of an index
+        		// and the actual reading.
 
-		Some((idx, reading)) = self.in_stream.next() => {
-		    // Save the reading in our array for future
-		    // recalculations.
+		        Some((idx, reading)) = self.in_stream.next() => {
+		            // Save the reading in our array for future
+		            // recalculations.
 
-		    self.inputs[idx] = Some(reading.value);
-		}
-	    }
+        		    self.inputs[idx] = Some(reading.value);
+		        }
+	        }
 
             // Calculate each expression of the `defs` array. Store
             // each expression's result in the associated `input`
@@ -691,20 +704,20 @@ mod test {
 
                 #[rustfmt::skip]
                 tokio::select! {
-		    // Look for the signal from the unit test to tell
-		    // us to exit.
+		            // Look for the signal from the unit test to tell
+		            // us to exit.
 
                     _ = rx_stop => (),
 
-		    // If the Node exits, it's due to an error. Report
-		    // the error.
+        		    // If the Node exits, it's due to an error. Report
+		            // the error.
 
                     v = node =>
-			return match v {
+			            return match v {
                             Ok(result) => result.map(|_| false),
                             Err(e) => Err(Error::OperationError(
-				format!("logic block panicked: {}", &e)
-			    ))
+				                format!("logic block panicked: {}", &e)
+			                ))
 			}
                 }
 
@@ -1273,5 +1286,101 @@ mod test {
 
             assert_eq!(emu.await.unwrap(), Ok(true));
         }
+    }
+
+    // Test that a value goes to the output named by its expression,
+    // even when other outputs have no expression. Each output takes a
+    // turn as the target; the outputs live in a hash map, so only
+    // trying all of them guarantees one that isn't first in its
+    // iteration order.
+
+    #[tokio::test]
+    async fn test_unused_output() {
+        const IN1: &str = "device:in";
+        const OUTS: [&str; 3] = ["device:out1", "device:out2", "device:out3"];
+
+        for target in 0..OUTS.len() {
+            let cfg = build_config(
+                &[("in", IN1)],
+                &[("out1", OUTS[0]), ("out2", OUTS[1]), ("out3", OUTS[2])],
+                &[],
+                &[&format!("{{in}} -> {{out{}}}", target + 1)],
+            );
+            let (tx_in, rx_in) = mpsc::channel(100);
+            let (tx_outs, mut rx_outs): (Vec<_>, Vec<_>) =
+                OUTS.iter().map(|_| mpsc::channel(100)).unzip();
+
+            let (_, _, emu, tx_stop) = Emulator::start(
+                vec![(IN1.into(), rx_in)],
+                OUTS.iter()
+                    .map(|&d| Arc::<str>::from(d))
+                    .zip(tx_outs)
+                    .collect(),
+                cfg,
+            )
+            .await
+            .unwrap();
+
+            assert!(tx_in.send(device::Value::Int(10)).await.is_ok());
+
+            let (value, rpy) = time::timeout(
+                Duration::from_millis(100),
+                rx_outs[target].recv(),
+            )
+            .await
+            .expect("value should reach the targeted output")
+            .unwrap();
+
+            let _ = rpy.send(Ok(value.clone()));
+
+            assert_eq!(value, device::Value::Int(10));
+
+            rx_outs
+                .iter_mut()
+                .enumerate()
+                .filter(|&(i, _)| i != target)
+                .for_each(|(_, rx)| assert!(rx.try_recv().is_err()));
+
+            let _ = tx_stop.send(());
+
+            assert_eq!(emu.await.unwrap(), Ok(true));
+        }
+    }
+
+    // Test that two expressions can't target the same output.
+
+    #[tokio::test]
+    async fn test_duplicate_output_target() {
+        const IN1: &str = "device:in";
+        const OUT1: &str = "device:out1";
+        const OUT2: &str = "device:out2";
+
+        let cfg = build_config(
+            &[("in", IN1)],
+            &[("out1", OUT1), ("out2", OUT2)],
+            &[],
+            &["{in} -> {out1}", "{in} * 2 -> {out1}"],
+        );
+        let (_tx_in, rx_in) = mpsc::channel(100);
+        let (tx_out1, _rx_out1) = mpsc::channel(100);
+        let (tx_out2, _rx_out2) = mpsc::channel(100);
+
+        let (_, _, emu, _tx_stop) = Emulator::start(
+            vec![(IN1.into(), rx_in)],
+            vec![(OUT1.into(), tx_out1), (OUT2.into(), tx_out2)],
+            cfg,
+        )
+        .await
+        .unwrap();
+
+        // Init must fail promptly. Without the timeout, a node that
+        // accepted the configuration would run forever.
+
+        let result = time::timeout(Duration::from_millis(500), emu)
+            .await
+            .expect("node should have rejected the configuration")
+            .unwrap();
+
+        assert!(matches!(result, Err(Error::ConfigError(_))));
     }
 }

@@ -149,7 +149,7 @@ pub fn launch<R: Reporter>(
 
         barrier.wait().await;
 
-        Ok(mgr_body::<Instance, R>(devices?, cfg).await)
+        mgr_body::<Instance, R>(devices?, cfg).await
     })
 }
 

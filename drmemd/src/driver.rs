@@ -152,7 +152,7 @@ where
 
         // Create a future that manages the instance.
 
-        Ok(mgr_body::<T, R>(devices?, cfg).await)
+        mgr_body::<T, R>(devices?, cfg).await
     })
 }
 

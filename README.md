@@ -68,19 +68,19 @@ currently supported features:
 - Drivers which implement devices
   - 8 built-in drivers
     - Counting device
-	  - Cycling device
-	  - Expression device
-	  - Integrator device
+ 	  - Cycling device
+ 	  - Expression device
+ 	  - Integrator device
     - Latch device
-	  - Map device (maps ranges of integers to values)
+    - Map device (maps ranges of integers to values)
     - Memory devices
-	  - Timer device
+    - Timer device
   - 5 external drivers
     - Philips Hue (v2 bridge)
     - Weather Underground data
-	  - NTP daemon status
-	  - TP-Link support (tested with an HS440 Kasa light dimmer)
-	  - (Author's) custom sump pump monitor
+    - NTP daemon status
+    - TP-Link support (tested with an HS440 Kasa light dimmer)
+    - (Author's) custom sump pump monitor
 - A "logic block" module that lets you define logic so that control loops
   can be set up internally, instead of requiring external client applications
   to do the controlling.

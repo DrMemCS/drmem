@@ -10,7 +10,7 @@ Logic sections have 5 recognized keys:
 | `exprs` | An array containing control expressions. These make up the actual logic that will monitor and control devices. Expressions have two parts separated with "`->`". On the left side, only devices from `inputs` can be used. On the right, *one* device from `outputs` can be specified. |
 | `inputs` | A map containing devices to be used for inputs. Expressions will use the key name when referring to the device. |
 | `name` | A name for the block. This name is only used to annotate log messages. |
-| `outputs` | A map containing devices to be controlled by expressions. There should be the same number of entries in this map as elements in the `exprs` array.  |
+| `outputs` | A map containing devices to be controlled by expressions. Each entry should be the target of exactly one expression in the `exprs` array. Two expressions targeting the same output is an error; an output with no expression is ignored. |
 
 Each of the maps can pack a lot of information and could become unwieldy. Fortunately, the TOML format is very helpful here. For smaller maps, we can define it on one line. If they get too big, we can use the other form to specify each entry on a separate line.
 

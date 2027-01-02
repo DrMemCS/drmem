@@ -19,9 +19,9 @@ use drmem_api::{
 };
 use futures::Future;
 use libmdns::Responder;
-use std::{sync::Arc, time::Duration};
+use std::{convert::Infallible, sync::Arc, time::Duration};
 use tower_http::{compression::CompressionLayer, cors::CorsLayer};
-use tracing::{debug, error, info, info_span, instrument, warn, Instrument};
+use tracing::{debug, info, info_span, instrument, warn, Instrument};
 
 pub mod config;
 
@@ -84,7 +84,8 @@ struct SettingData {
     /// Placeholder for string values.
     f_string: Option<String>,
     #[graphql(name = "color")]
-    /// Placeholder for color values.
+    /// Placeholder for color values. RGBA values contain three or four
+    /// components. CCTA values contain Kelvin and alpha components.
     f_color: Option<Vec<i32>>,
 }
 
@@ -97,7 +98,7 @@ struct SettingData {
 /// obsolete in a short time.
 struct DeviceHistory {
     /// Total number of points in backend storage.
-    total_points: i32,
+    total_points: u64,
     /// The oldest data point in storage. If the total is 0, then this field
     /// will be null. Note that this value is accurate at the time of this
     /// query. However, at any moment, the oldest data point could be thrown
@@ -120,6 +121,42 @@ struct DeviceInfo<R: Reporter> {
     db: crate::driver::DriverDb<R>,
 }
 
+fn device_info_from_reply<R: Reporter>(
+    reply: &client::DevInfoReply,
+    db: crate::driver::DriverDb<R>,
+) -> DeviceInfo<R> {
+    DeviceInfo {
+        device_name: reply.name.to_string(),
+        units: reply.units.clone(),
+        settable: reply.settable,
+        driver_name: reply.driver.clone(),
+        history: DeviceHistory {
+            total_points: reply.total_points,
+            first_point: reply.first_point.as_ref().map(|v| Reading {
+                device: reply.name.to_string(),
+                ..v.into()
+            }),
+            last_point: reply.last_point.as_ref().map(|v| Reading {
+                device: reply.name.to_string(),
+                ..v.into()
+            }),
+        },
+        db,
+    }
+}
+
+fn driver_info<R: Reporter>(
+    db: &crate::driver::DriverDb<R>,
+    driver_name: &driver::Name,
+) -> Option<DriverInfo<R>> {
+    db.get_driver(driver_name).map(|di| DriverInfo {
+        name: driver_name.clone(),
+        summary: di.0,
+        description: di.1,
+        _phant: std::marker::PhantomData,
+    })
+}
+
 #[Object]
 impl<R: Reporter> DeviceInfo<R> {
     /// The name of the device.
@@ -138,16 +175,8 @@ impl<R: Reporter> DeviceInfo<R> {
     }
 
     /// Information about the driver that implements this device.
-    async fn driver(&self) -> DriverInfo<R> {
-        self.db
-            .get_driver(&self.driver_name)
-            .map(|di| DriverInfo {
-                name: self.driver_name.clone(),
-                summary: di.0,
-                description: di.1,
-                _phant: std::marker::PhantomData,
-            })
-            .unwrap()
+    async fn driver(&self) -> Option<DriverInfo<R>> {
+        driver_info(&self.db, &self.driver_name)
     }
 
     async fn history(&self) -> &DeviceHistory {
@@ -383,7 +412,7 @@ impl<R: Reporter + Clone> Query<R> {
         &self,
         ctx: &Context<'_>,
         #[graphql(
-            desc = "If this argument is provided, the query returns information for devices whose name matches the pattern. The pattern uses 'globbing' grammar: '?' matches one character, '*' matches zero or more, '**' matches arbitrary levels of the path (between ':'s)."
+            desc = "If this argument is provided, the query returns information for devices whose name matches the pattern. The pattern uses 'globbing' grammar: '?' matches one character and '*' matches zero or more characters, including ':' path separators."
         )]
         pattern: Option<String>,
         #[graphql(
@@ -408,28 +437,7 @@ impl<R: Reporter + Clone> Query<R> {
             .map(|v| {
                 v.iter()
                     .filter(filt)
-                    .map(|e| DeviceInfo {
-                        device_name: e.name.to_string(),
-                        units: e.units.clone(),
-                        settable: e.settable,
-                        driver_name: e.driver.clone(),
-                        history: DeviceHistory {
-                            total_points: e.total_points as i32,
-                            first_point: e.first_point.as_ref().map(|v| {
-                                Reading {
-                                    device: e.name.to_string(),
-                                    ..v.into()
-                                }
-                            }),
-                            last_point: e.last_point.as_ref().map(|v| {
-                                Reading {
-                                    device: e.name.to_string(),
-                                    ..v.into()
-                                }
-                            }),
-                        },
-                        db: db.0.clone(),
-                    })
+                    .map(|e| device_info_from_reply(e, db.0.clone()))
                     .collect()
             })
             .map_err(|_| Error::new("error looking-up device"))
@@ -527,12 +535,12 @@ impl<R: Reporter> Mutation<R> {
         }
     }
 
-    // Helper function which returns a closure that converts a color
-    // value to a `Reading` type.
+    // Helper function which returns a closure that converts a color value to a
+    // `Reading` type.
 
     fn color_to_reading(
         name: String,
-    ) -> impl FnOnce(palette::LinSrgba<u8>) -> Reading {
+    ) -> impl FnOnce(device::ColorType) -> Reading {
         |v| Reading {
             device: name,
             stamp: Utc::now(),
@@ -540,17 +548,56 @@ impl<R: Reporter> Mutation<R> {
             float_value: None,
             bool_value: None,
             string_value: None,
-            color_value: Some(if v.alpha == 255 {
-                vec![v.red as i32, v.green as i32, v.blue as i32]
-            } else {
-                vec![
-                    v.red as i32,
-                    v.green as i32,
-                    v.blue as i32,
-                    v.alpha as i32,
-                ]
-            }),
+            color_value: Some(color_to_components(&v)),
         }
+    }
+}
+
+fn color_to_components(color: &device::ColorType) -> Vec<i32> {
+    match color {
+        device::ColorType::Rgba { color } if color.alpha == 255 => {
+            vec![color.red as i32, color.green as i32, color.blue as i32]
+        }
+        device::ColorType::Rgba { color } => vec![
+            color.red as i32,
+            color.green as i32,
+            color.blue as i32,
+            color.alpha as i32,
+        ],
+        device::ColorType::Ccta { kelvin, a } => {
+            vec![*kelvin as i32, *a as i32]
+        }
+    }
+}
+
+fn color_from_components(value: Vec<i32>) -> Result<device::ColorType> {
+    match value.as_slice() {
+        [kelvin, a] => match (u16::try_from(*kelvin), u8::try_from(*a)) {
+            (Ok(kelvin), Ok(a)) => Ok(device::ColorType::Ccta { kelvin, a }),
+            _ => Err(Error::new("color component is out of range")),
+        },
+        [r, g, b] => {
+            match (u8::try_from(*r), u8::try_from(*g), u8::try_from(*b)) {
+                (Ok(r), Ok(g), Ok(b)) => Ok(device::ColorType::Rgba {
+                    color: palette::LinSrgba::new(r, g, b, 255),
+                }),
+                _ => Err(Error::new("color component is out of range")),
+            }
+        }
+        [r, g, b, a] => match (
+            u8::try_from(*r),
+            u8::try_from(*g),
+            u8::try_from(*b),
+            u8::try_from(*a),
+        ) {
+            (Ok(r), Ok(g), Ok(b), Ok(a)) => Ok(device::ColorType::Rgba {
+                color: palette::LinSrgba::new(r, g, b, a),
+            }),
+            _ => Err(Error::new("color component is out of range")),
+        },
+        _ => Err(Error::new(
+            "color values have two, three, or four components",
+        )),
     }
 }
 
@@ -625,44 +672,13 @@ impl<R: Reporter> Mutation<R> {
                 f_bool: None,
                 f_string: None,
                 f_color: Some(v),
-            } => match v[..] {
-                [r, g, b] => {
-                    if let (Ok(r), Ok(g), Ok(b)) =
-                        (u8::try_from(r), u8::try_from(g), u8::try_from(b))
-                    {
-                        Mutation::<R>::perform_setting(
-                            db,
-                            &name,
-                            palette::LinSrgba::<u8>::new(r, g, b, 255),
-                        )
-                        .await
-                        .map(Mutation::<R>::color_to_reading(name))
-                    } else {
-                        Err(Error::new("color component is out of range"))
-                    }
-                }
-                [r, g, b, a] => {
-                    if let (Ok(r), Ok(g), Ok(b), Ok(a)) = (
-                        u8::try_from(r),
-                        u8::try_from(g),
-                        u8::try_from(b),
-                        u8::try_from(a),
-                    ) {
-                        Mutation::perform_setting(
-                            db,
-                            &name,
-                            palette::LinSrgba::<u8>::new(r, g, b, a),
-                        )
-                        .await
-                        .map(Mutation::<R>::color_to_reading(name))
-                    } else {
-                        Err(Error::new("color component is out of range"))
-                    }
-                }
-                _ => Err(Error::new(
-                    "color values have three or four components",
-                )),
-            },
+            } => {
+                let color = color_from_components(v)?;
+
+                Mutation::perform_setting(db, &name, color)
+                    .await
+                    .map(Mutation::<R>::color_to_reading(name))
+            }
 
             SettingData { .. } => {
                 Err(Error::new("must only specify one item of data"))
@@ -695,7 +711,8 @@ struct Reading {
     string_value: Option<Arc<str>>,
     /// Placeholder for color values. Values are a 3-element array holding
     /// red, green, and blue values or a 4-element array holding red, green,
-    /// blue, and alpha values. Each value ranges from 0 - 255.
+    /// blue, and alpha values. CCTA values are a 2-element array holding
+    /// Kelvin and alpha. RGB and alpha values range from 0 - 255.
     color_value: Option<Vec<i32>>,
 }
 
@@ -738,55 +755,28 @@ impl From<&device::Reading> for Reading {
                 string_value: Some(v.clone()),
                 color_value: None,
             },
-            device::Value::Color(device::ColorType::Rgba { color })
-                if color.alpha == 255 =>
-            {
-                Reading {
-                    device: "".into(),
-                    stamp: DateTime::<Utc>::from(value.ts),
-                    int_value: None,
-                    float_value: None,
-                    bool_value: None,
-                    string_value: None,
-                    color_value: Some(vec![
-                        color.red as i32,
-                        color.green as i32,
-                        color.blue as i32,
-                    ]),
-                }
-            }
-            device::Value::Color(device::ColorType::Rgba { color }) => {
-                Reading {
-                    device: "".into(),
-                    stamp: DateTime::<Utc>::from(value.ts),
-                    int_value: None,
-                    float_value: None,
-                    bool_value: None,
-                    string_value: None,
-                    color_value: Some(vec![
-                        color.red as i32,
-                        color.green as i32,
-                        color.blue as i32,
-                        color.alpha as i32,
-                    ]),
-                }
-            }
-            device::Value::Color(device::ColorType::Ccta { kelvin, a }) => {
-                Reading {
-                    device: "".into(),
-                    stamp: DateTime::<Utc>::from(value.ts),
-                    int_value: None,
-                    float_value: None,
-                    bool_value: None,
-                    string_value: None,
-                    color_value: Some(vec![*kelvin as i32, *a as i32]),
-                }
-            }
+            device::Value::Color(color) => Reading {
+                device: "".into(),
+                stamp: DateTime::<Utc>::from(value.ts),
+                int_value: None,
+                float_value: None,
+                bool_value: None,
+                string_value: None,
+                color_value: Some(color_to_components(color)),
+            },
         }
     }
 }
 
 struct SubscriptionRoot<R: Reporter>(std::marker::PhantomData<R>);
+
+fn monitor_error(e: drmem_api::Error) -> Error {
+    match e {
+        drmem_api::Error::NotFound => Error::new("device not found"),
+        drmem_api::Error::InvArgument(msg) => Error::new(msg),
+        e => Error::new(format!("error monitoring device: {e}")),
+    }
+}
 
 impl<R: Reporter> SubscriptionRoot<R> {
     fn xlat(name: String) -> impl Fn(device::Reading) -> Result<Reading> {
@@ -806,25 +796,8 @@ impl<R: Reporter> SubscriptionRoot<R> {
                 device::Value::Int(v) => reading.int_value = Some(v),
                 device::Value::Flt(v) => reading.float_value = Some(v),
                 device::Value::Str(v) => reading.string_value = Some(v.clone()),
-                device::Value::Color(device::ColorType::Rgba { color })
-                    if color.alpha == 255 =>
-                {
-                    reading.color_value = Some(vec![
-                        color.red as i32,
-                        color.green as i32,
-                        color.blue as i32,
-                    ])
-                }
-                device::Value::Color(device::ColorType::Rgba { color }) => {
-                    reading.color_value = Some(vec![
-                        color.red as i32,
-                        color.green as i32,
-                        color.blue as i32,
-                        color.alpha as i32,
-                    ])
-                }
-                device::Value::Color(device::ColorType::Ccta { kelvin, a }) => {
-                    reading.color_value = Some(vec![kelvin as i32, a as i32])
+                device::Value::Color(color) => {
+                    reading.color_value = Some(color_to_components(&color))
                 }
             }
 
@@ -860,7 +833,7 @@ impl<R: Reporter> SubscriptionRoot<R> {
         let rx =
             db.1.monitor_device(name, start, end)
                 .await
-                .map_err(|_| Error::new("device not found"))?;
+                .map_err(monitor_error)?;
 
         debug!("returning monitor");
 
@@ -1088,13 +1061,15 @@ const ALLOWED_HEADERS: [header::HeaderName; 3] = [
 fn cors_layer() -> CorsLayer {
     CorsLayer::new()
         .allow_origin(tower_http::cors::Any)
-        .allow_headers(ALLOWED_HEADERS.to_vec())
+        .allow_headers(ALLOWED_HEADERS)
         .allow_methods(ALLOWED_METHODS)
         .max_age(Duration::from_secs(3_600))
 }
 
-// Builds the complete application router with all GraphQL routes nested
-// under the base path. This is the production route configuration.
+// Builds the complete application router with all GraphQL routes
+// nested under the base path. This is the production route
+// configuration.
+
 fn build_app<R: Reporter + Clone>(
     schema: Schema<R>,
     context: ConfigDb<R>,
@@ -1247,6 +1222,13 @@ fn build_mdns_payload(
         payload.push(format!("pref-addr={}:{}", &host, cfg.pref_port))
     }
 
+    if let Some(entry) = payload.iter().find(|entry| entry.len() > 255) {
+        return Err(drmem_api::Error::ConfigError(format!(
+            "mDNS TXT record is too long: {} bytes",
+            entry.len()
+        )));
+    }
+
     Ok(payload)
 }
 
@@ -1255,46 +1237,41 @@ pub fn server<R: Reporter + Clone>(
     db_logic: &[Logic],
     db: crate::driver::DriverDb<R>,
     cchan: client::RequestChan,
-) -> impl Future<Output = ()> {
-    let (resp, task) = Responder::with_default_handle().unwrap();
+) -> drmem_api::Result<impl Future<Output = drmem_api::Result<Infallible>> + Send>
+{
+    let (resp, task) = Responder::with_default_handle().map_err(|e| {
+        drmem_api::Error::OperationError(format!(
+            "couldn't initialize mDNS responder: {e}"
+        ))
+    })?;
     let logic_blocks: Vec<Arc<LogicBlock<R>>> =
         db_logic.iter().map(logic_to_gql).collect();
     let http_task =
         build_server(cfg.addr, cfg.security.clone(), db, cchan, logic_blocks);
+    let payload = build_mdns_payload(cfg)?;
+    let service = resp.register(
+        "_drmem._tcp".into(),
+        &cfg.name,
+        cfg.addr.port(),
+        &payload.iter().map(String::as_str).collect::<Vec<&str>>(),
+    );
 
-    match build_mdns_payload(cfg) {
-        Ok(payload) => {
-            // Register DrMem's mDNS entry. In the properties field,
-            // inform the client with which paths to use for each
-            // GraphQL query type.
+    let jh = tokio::spawn(async move {
+        task.instrument(info_span!("MDNS")).await;
+        drop(service)
+    });
+    std::mem::drop(jh);
 
-            let service = resp.register(
-                "_drmem._tcp".into(),
-                &cfg.name,
-                cfg.addr.port(),
-                &payload.iter().map(String::as_str).collect::<Vec<&str>>(),
-            );
-
-            // Make mDNS run in the background.
-
-            let jh = tokio::spawn(async move {
-                task.instrument(info_span!("MDNS")).await;
-                drop(service)
-            });
-
-            std::mem::drop(jh);
-
-            async move {
-                if let Err(e) = http_task.await {
-                    error!("HTTP server error: {}", e);
-                }
-            }
-            .instrument(info_span!("HTTP"))
+    Ok(async move {
+        match http_task.instrument(info_span!("HTTP")).await {
+            Ok(()) => Err(drmem_api::Error::OperationError(
+                "HTTP server exited".to_owned(),
+            )),
+            Err(e) => Err(drmem_api::Error::OperationError(format!(
+                "HTTP server error: {e}"
+            ))),
         }
-        Err(e) => {
-            panic!("GraphQL config error : {e}")
-        }
-    }
+    })
 }
 
 #[cfg(test)]
@@ -1365,6 +1342,151 @@ TBj0/VLZjmmx6BEP3ojY+x1J96relc8geMJgEtslQIxq/H5COEBkEveegeGTLg==
 		"CA:42:DD:41:74:5F:D0:B8:1E:B9:02:36:2C:F9:D8:BF:71:9D:A1:BD:1B:1E:FC:94:6F:5B:4C:99:F4:2C:1B:9E"
 	    )
 	);
+    }
+
+    #[test]
+    fn test_mdns_payload_rejects_long_record() {
+        let cfg = super::config::Config {
+            location: "x".repeat(256).into(),
+            ..Default::default()
+        };
+
+        assert_eq!(
+            super::build_mdns_payload(&cfg),
+            Err(drmem_api::Error::ConfigError(
+                "mDNS TXT record is too long: 265 bytes".into()
+            ))
+        );
+    }
+
+    #[test]
+    fn test_mdns_payload_reports_certificate_error() {
+        let cfg = super::config::Config {
+            security: Some(super::config::Security {
+                clients: Vec::new().into(),
+                cert_file: std::path::Path::new(
+                    "/path/that/does/not/exist/cert.pem",
+                )
+                .into(),
+                key_file: std::path::Path::new(
+                    "/path/that/does/not/exist/key.pem",
+                )
+                .into(),
+            }),
+            ..Default::default()
+        };
+
+        assert!(matches!(
+            super::build_mdns_payload(&cfg),
+            Err(drmem_api::Error::ConfigError(_))
+        ));
+    }
+
+    #[test]
+    fn test_ccta_color_round_trip() {
+        let color = drmem_api::device::ColorType::Ccta {
+            kelvin: 2700,
+            a: 128,
+        };
+        let components = super::color_to_components(&color);
+
+        assert_eq!(components, vec![2700, 128]);
+        assert_eq!(super::color_from_components(components).unwrap(), color);
+    }
+
+    #[test]
+    fn test_reading_supports_ccta_color() {
+        let reading = drmem_api::device::Reading {
+            ts: std::time::SystemTime::UNIX_EPOCH,
+            value: drmem_api::device::Value::Color(
+                drmem_api::device::ColorType::Ccta {
+                    kelvin: 4000,
+                    a: 255,
+                },
+            ),
+        };
+
+        assert_eq!(
+            super::Reading::from(&reading).color_value,
+            Some(vec![4000, 255])
+        );
+    }
+
+    #[test]
+    fn test_rgba_color_round_trip() {
+        let color = drmem_api::device::ColorType::Rgba {
+            color: palette::LinSrgba::new(1, 2, 3, 4),
+        };
+        let components = super::color_to_components(&color);
+
+        assert_eq!(components, vec![1, 2, 3, 4]);
+        assert_eq!(super::color_from_components(components).unwrap(), color);
+    }
+
+    #[test]
+    fn test_color_component_bounds() {
+        assert!(
+            super::color_from_components(vec![u16::MAX as i32 + 1, 0]).is_err()
+        );
+        assert!(super::color_from_components(vec![-1, 0]).is_err());
+        assert!(super::color_from_components(vec![2700, 256]).is_err());
+        assert!(super::color_from_components(vec![0, 0, 0, 256]).is_err());
+    }
+
+    #[test]
+    fn test_device_info_preserves_large_history_count() {
+        let reply = drmem_api::client::DevInfoReply {
+            name: "path:device".try_into().unwrap(),
+            units: None,
+            settable: false,
+            total_points: u32::MAX as u64 + 1,
+            first_point: None,
+            last_point: None,
+            driver: "counter".into(),
+        };
+
+        let info = super::device_info_from_reply(
+            &reply,
+            crate::driver::DriverDb::<MockReporter>::create(),
+        );
+
+        assert_eq!(info.history.total_points, u32::MAX as u64 + 1);
+    }
+
+    #[test]
+    fn test_monitor_error_mapping() {
+        assert_eq!(
+            super::monitor_error(drmem_api::Error::NotFound).message,
+            "device not found"
+        );
+        assert_eq!(
+            super::monitor_error(drmem_api::Error::InvArgument(
+                "invalid range".into()
+            ))
+            .message,
+            "invalid range"
+        );
+        assert_eq!(
+            super::monitor_error(drmem_api::Error::BackendError(
+                "connection refused".into()
+            ))
+            .message,
+            "error monitoring device: backend error: connection refused"
+        );
+        assert_eq!(
+            super::monitor_error(drmem_api::Error::MissingPeer(
+                "request channel is closed".into()
+            ))
+            .message,
+            "error monitoring device: request channel is closed is missing peer"
+        );
+    }
+
+    #[tokio::test]
+    async fn test_missing_driver_returns_none() {
+        let db = crate::driver::DriverDb::<MockReporter>::create();
+
+        assert!(super::driver_info(&db, &"*missing*".into()).is_none());
     }
 
     // Mock Reporter for testing

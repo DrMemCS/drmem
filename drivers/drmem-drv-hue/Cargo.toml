@@ -2,6 +2,7 @@
 name = "drmem-drv-hue"
 version = "0.1.0"
 edition = "2024"
+rust-version.workspace = true
 
 [dependencies]
 serde.workspace = true
@@ -30,3 +31,7 @@ serde_json.default-features = false
 serde_json.features = ["std"]
 
 drmem-api = { path = "../../drmem-api", version = "0.8" }
+
+[dev-dependencies]
+tokio.workspace = true
+tokio.features = ["macros", "test-util"]

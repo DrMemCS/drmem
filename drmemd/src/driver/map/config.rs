@@ -27,6 +27,18 @@ impl TryFrom<DriverConfig> for Params {
 pub fn parse(cfg: &DriverConfig) -> Result<Params> {
     let mut cfg: Params = cfg.parse_into()?;
 
+    // Normalize reversed ranges before sorting and checking them.
+
+    for entry in &mut cfg.values {
+        if let Some(end) = entry.end {
+            if end < entry.start {
+                let start = entry.start;
+                entry.start = end;
+                entry.end = Some(start);
+            }
+        }
+    }
+
     // Sort the entries by the value of the start index.
 
     cfg.values.sort_by(|a, b| a.start.cmp(&b.start));

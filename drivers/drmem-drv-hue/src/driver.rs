@@ -97,9 +97,13 @@ impl Instance {
                 .get(url)
                 .send()
                 .await
-                .map_err(|e| Error::OperationError(format!("request failed: {e}")))?
+                .map_err(|e| {
+                    Error::OperationError(format!("request failed: {e}"))
+                })?
                 .error_for_status() // Catch 401, 403, 404, etc.
-                .map_err(|e| Error::OperationError(format!("HTTP error: {e}")))?;
+                .map_err(|e| {
+                    Error::OperationError(format!("HTTP error: {e}"))
+                })?;
 
             // Fetch as text first to allow for debug logging on failure
 
@@ -196,9 +200,9 @@ impl Instance {
         let mut poll_timer = tokio::time::interval(poll_interval);
 
         loop {
+            #[rustfmt::skip]
             tokio::select! {
-                _ = poll_timer.tick() => {
-                }
+                _ = poll_timer.tick() => {}
 
                 opt_cmd = dev.next_setting() => {
                     if let Some(cmd) = opt_cmd {

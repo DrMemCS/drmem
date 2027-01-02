@@ -189,7 +189,7 @@ The result should be a list of two devices, both from the `timer` driver. The `d
 
 A reading has a `stamp` and one value field that matches the device's type: `boolValue`, `intValue`, `floatValue`, `stringValue`, or `colorValue`. The fields for the other types are `null`. Since `lastPoint` is `null` when a device hasn't reported a value yet, don't be surprised when you see that with some devices.
 
-The `deviceInfo` query takes two optional arguments which filter the results: `pattern` reduces the returned set to only devices whose name matches the pattern and `settable` only returns devices whose "settable" field matches the value of this argument. The pattern uses "glob" syntax: `?` matches a single character, `*` matches any number of characters within a path segment, and `**` matches any number of segments. For example:
+The `deviceInfo` query takes two optional arguments which filter the results: `pattern` reduces the returned set to only devices whose name matches the pattern and `settable` only returns devices whose "settable" field matches the value of this argument. The pattern uses "glob" syntax: `?` matches a single character and `*` matches zero or more characters, including `:` path separators. For example:
 
 ```graphql
 query {
